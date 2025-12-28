@@ -35,6 +35,12 @@
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
+	<key>NSCameraUsageDescription</key>
+<string>We need camera access for video calls</string>
+<key>NSMicrophoneUsageDescription</key>
+<string>We need microphone access for audio and video calls</string>
+<key>NSLocalNetworkUsageDescription</key>
+<string>We need local network access for WebRTC connections</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
