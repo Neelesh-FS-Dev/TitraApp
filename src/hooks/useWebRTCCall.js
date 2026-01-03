@@ -8,51 +8,50 @@ import {
   MediaStream,
 } from 'react-native-webrtc';
 import { useSocket } from '../context/SocketContext';
+import { useCall } from '../context/CallContext';
 import { WEBRTC_CONFIG } from '../config/constants';
 import AudioService from '../services/audioService';
-import InCallManagerService from '../services/incallManager';
 
 const useWebRTCCall = () => {
   const [localStream, setLocalStream] = useState(null);
   const [remoteStream, setRemoteStream] = useState(null);
-  const [callState, setCallState] = useState('idle'); // idle, connecting, connected, ended
+  const [callState, setCallState] = useState('idle'); // idle, connecting, ringing, connected, ended
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(false);
   const [isVideoOn, setIsVideoOn] = useState(true);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
 
   const peerConnection = useRef(null);
-  const { sendCallOffer, sendIceCandidate } = useSocket();
-
-  // Initialize InCallManager
-  useEffect(() => {
-    InCallManagerService.initialize();
-    return () => {
-      InCallManagerService.cleanup();
-    };
-  }, []);
+  const { sendCallOffer, sendCallAnswer, sendIceCandidate } = useSocket();
+  const { activeCall, updateActiveCall, endCall } = useCall();
 
   const createPeerConnection = useCallback(() => {
     const pc = new RTCPeerConnection(WEBRTC_CONFIG);
 
+    console.log('Creating peer connection with config:', WEBRTC_CONFIG);
+
     // Add local stream tracks if available
     if (localStream) {
       localStream.getTracks().forEach(track => {
+        console.log('Adding local track:', track.kind);
         pc.addTrack(track, localStream);
       });
     }
 
     // Handle remote stream
     pc.ontrack = event => {
-      console.log('Received remote stream');
-      setRemoteStream(event.streams[0]);
+      console.log('Received remote track:', event.track.kind);
+      if (event.streams && event.streams[0]) {
+        setRemoteStream(event.streams[0]);
+      }
     };
 
     // Handle ICE candidates
     pc.onicecandidate = event => {
-      if (event.candidate) {
-        // Send ICE candidate to remote peer
-        sendIceCandidate(remoteUserId, event.candidate);
+      if (event.candidate && activeCall) {
+        console.log('Local ICE candidate:', event.candidate);
+        const receiverId = activeCall.contact?.contactId || activeCall.callerId;
+        sendIceCandidate(receiverId, event.candidate);
       }
     };
 
@@ -62,11 +61,13 @@ const useWebRTCCall = () => {
       switch (pc.connectionState) {
         case 'connected':
           setCallState('connected');
+          updateActiveCall({ status: 'connected' });
           AudioService.stopRingtone();
           break;
         case 'disconnected':
         case 'failed':
         case 'closed':
+          console.log('Call disconnected, ending call');
           endCall();
           break;
       }
@@ -77,11 +78,6 @@ const useWebRTCCall = () => {
       console.log('ICE connection state:', pc.iceConnectionState);
     };
 
-    // Handle ICE gathering state
-    pc.onicegatheringstatechange = () => {
-      console.log('ICE gathering state:', pc.iceGatheringState);
-    };
-
     // Handle signaling state
     pc.onsignalingstatechange = () => {
       console.log('Signaling state:', pc.signalingState);
@@ -89,7 +85,7 @@ const useWebRTCCall = () => {
 
     peerConnection.current = pc;
     return pc;
-  }, [localStream, sendIceCandidate]);
+  }, [localStream, activeCall, sendIceCandidate, updateActiveCall, endCall]);
 
   const setupLocalMedia = useCallback(
     async (isVideo = true) => {
@@ -113,6 +109,11 @@ const useWebRTCCall = () => {
           });
         }
 
+        console.log('Local media stream created:', {
+          audio: stream.getAudioTracks().length,
+          video: stream.getVideoTracks().length,
+        });
+
         setLocalStream(stream);
         setIsVideoOn(isVideo);
         return stream;
@@ -129,7 +130,7 @@ const useWebRTCCall = () => {
       try {
         setCallState('connecting');
 
-        // Setup audio for call
+        // Setup audio mode
         await AudioService.configureAudioMode(callType);
 
         // Get local media
@@ -138,7 +139,7 @@ const useWebRTCCall = () => {
         // Create peer connection
         const pc = createPeerConnection();
 
-        // Create and send offer
+        // Create offer
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
           offerToReceiveVideo: callType === 'video',
@@ -149,10 +150,9 @@ const useWebRTCCall = () => {
         // Send offer via WebSocket
         sendCallOffer(remoteUserId, offer, callType);
 
-        // Play ringback tone
-        AudioService.playRingtone('outgoing');
+        setCallState('ringing');
 
-        return { success: true, pc };
+        return { success: true, pc, offer };
       } catch (error) {
         console.error('Failed to start call:', error);
         setCallState('idle');
@@ -167,7 +167,7 @@ const useWebRTCCall = () => {
       try {
         setCallState('connecting');
 
-        // Setup audio for call
+        // Setup audio mode
         await AudioService.configureAudioMode(callType);
 
         // Get local media
@@ -176,15 +176,17 @@ const useWebRTCCall = () => {
         // Create peer connection
         const pc = createPeerConnection();
 
-        // Set remote description (offer)
+        // Set remote description
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
 
-        // Create and send answer
+        // Create answer
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
 
-        // Stop incoming ringtone
-        AudioService.stopRingtone();
+        // Send answer via WebSocket
+        sendCallAnswer(remoteUserId, answer);
+
+        setCallState('connected');
 
         return { success: true, answer, pc };
       } catch (error) {
@@ -193,7 +195,7 @@ const useWebRTCCall = () => {
         throw error;
       }
     },
-    [setupLocalMedia, createPeerConnection],
+    [setupLocalMedia, createPeerConnection, sendCallAnswer],
   );
 
   const handleRemoteAnswer = useCallback(async answer => {
@@ -212,6 +214,7 @@ const useWebRTCCall = () => {
         await peerConnection.current.addIceCandidate(
           new RTCIceCandidate(candidate),
         );
+        console.log('Added remote ICE candidate');
       } catch (error) {
         console.error('Failed to add ICE candidate:', error);
       }
@@ -220,35 +223,48 @@ const useWebRTCCall = () => {
 
   const toggleMute = useCallback(() => {
     if (localStream) {
-      const audioTrack = localStream.getAudioTracks()[0];
-      if (audioTrack) {
-        audioTrack.enabled = !audioTrack.enabled;
-        setIsMuted(!audioTrack.enabled);
-        AudioService.toggleMute(!audioTrack.enabled);
+      const audioTracks = localStream.getAudioTracks();
+      if (audioTracks.length > 0) {
+        audioTracks.forEach(track => {
+          track.enabled = !track.enabled;
+        });
+        const muted = !audioTracks[0].enabled;
+        setIsMuted(muted);
+        AudioService.toggleMute(muted);
+        console.log('Microphone muted:', muted);
       }
     }
   }, [localStream]);
 
   const toggleVideo = useCallback(() => {
     if (localStream) {
-      const videoTrack = localStream.getVideoTracks()[0];
-      if (videoTrack) {
-        videoTrack.enabled = !videoTrack.enabled;
-        setIsVideoOn(videoTrack.enabled);
+      const videoTracks = localStream.getVideoTracks();
+      if (videoTracks.length > 0) {
+        videoTracks.forEach(track => {
+          track.enabled = !track.enabled;
+        });
+        setIsVideoOn(videoTracks[0].enabled);
+        console.log('Video toggled:', videoTracks[0].enabled);
       }
     }
   }, [localStream]);
 
   const toggleSpeaker = useCallback(() => {
-    setIsSpeakerOn(!isSpeakerOn);
-    AudioService.enableSpeaker(!isSpeakerOn);
+    const newState = !isSpeakerOn;
+    setIsSpeakerOn(newState);
+    AudioService.enableSpeaker(newState);
+    console.log('Speaker toggled:', newState);
   }, [isSpeakerOn]);
 
   const switchCamera = useCallback(async () => {
     if (localStream) {
       try {
-        // Stop current video tracks
-        localStream.getVideoTracks().forEach(track => track.stop());
+        // Get current video track
+        const videoTrack = localStream.getVideoTracks()[0];
+        if (!videoTrack) return;
+
+        // Stop current track
+        videoTrack.stop();
 
         // Get new stream with opposite camera
         const newStream = await mediaDevices.getUserMedia({
@@ -259,28 +275,34 @@ const useWebRTCCall = () => {
           },
         });
 
-        // Replace video track in peer connection
+        // Get new video track
         const newVideoTrack = newStream.getVideoTracks()[0];
-        const sender = peerConnection.current
-          ?.getSenders()
-          .find(s => s.track?.kind === 'video');
 
-        if (sender) {
-          sender.replaceTrack(newVideoTrack);
+        // Replace track in peer connection
+        const senders = peerConnection.current?.getSenders();
+        const videoSender = senders?.find(s => s.track?.kind === 'video');
+
+        if (videoSender) {
+          await videoSender.replaceTrack(newVideoTrack);
         }
 
         // Update local stream
         const audioTrack = localStream.getAudioTracks()[0];
-        const updatedStream = new MediaStream([audioTrack, newVideoTrack]);
+        const updatedStream = new MediaStream();
+        if (audioTrack) updatedStream.addTrack(audioTrack);
+        updatedStream.addTrack(newVideoTrack);
+
         setLocalStream(updatedStream);
         setIsFrontCamera(!isFrontCamera);
+
+        console.log('Camera switched to:', isFrontCamera ? 'front' : 'back');
       } catch (error) {
         console.error('Failed to switch camera:', error);
       }
     }
   }, [localStream, isFrontCamera]);
 
-  const endCall = useCallback(() => {
+  const cleanupCall = useCallback(() => {
     if (peerConnection.current) {
       peerConnection.current.close();
       peerConnection.current = null;
@@ -301,6 +323,8 @@ const useWebRTCCall = () => {
 
     // Reset audio mode
     AudioService.configureAudioMode('audio');
+
+    console.log('Call cleanup complete');
   }, [localStream]);
 
   return {
@@ -322,7 +346,7 @@ const useWebRTCCall = () => {
     toggleVideo,
     toggleSpeaker,
     switchCamera,
-    endCall,
+    cleanupCall,
     setupLocalMedia,
   };
 };

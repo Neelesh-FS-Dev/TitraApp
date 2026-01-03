@@ -88,17 +88,17 @@ class WebSocketService {
     this.sendSignal(SIGNALING_TYPES.MESSAGE, messageData, receiverId);
   }
 
-  sendCallOffer(receiverId, offer, callType) {
-    const offerData = {
-      offer,
-      type: callType,
-    };
-    this.sendSignal(SIGNALING_TYPES.CALL_OFFER, offerData, receiverId);
-  }
+  // sendCallOffer(receiverId, offer, callType) {
+  //   const offerData = {
+  //     offer,
+  //     type: callType,
+  //   };
+  //   this.sendSignal(SIGNALING_TYPES.CALL_OFFER, offerData, receiverId);
+  // }
 
-  sendIceCandidate(receiverId, candidate) {
-    this.sendSignal(SIGNALING_TYPES.CALL_ICE_CANDIDATE, candidate, receiverId);
-  }
+  // sendIceCandidate(receiverId, candidate) {
+  //   this.sendSignal(SIGNALING_TYPES.CALL_ICE_CANDIDATE, candidate, receiverId);
+  // }
 
   startHeartbeat() {
     this.heartbeatInterval = setInterval(() => {
@@ -113,6 +113,23 @@ class WebSocketService {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;
     }
+  }
+
+  sendCallOffer(receiverId, offer, callType) {
+    const offerData = {
+      offer,
+      type: callType,
+      name: this.userName, // Add user name for display
+    };
+    this.sendSignal('call_offer', offerData, receiverId);
+  }
+
+  sendCallAnswer(receiverId, answer) {
+    this.sendSignal('call_answer', { answer }, receiverId);
+  }
+
+  sendIceCandidate(receiverId, candidate) {
+    this.sendSignal('call_ice_candidate', candidate, receiverId);
   }
 
   attemptReconnect() {

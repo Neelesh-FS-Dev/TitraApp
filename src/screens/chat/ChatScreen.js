@@ -1,30 +1,25 @@
 // src/screens/chat/ChatScreen.js
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   StyleSheet,
-  TextInput,
+  ActivityIndicator,
+  Alert,
   TouchableOpacity,
   Text,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  Alert,
-  ActivityIndicator,
 } from 'react-native';
-import { useAuth } from '../../context/AuthContext';
 import { useRoute, useNavigation } from '@react-navigation/native';
+import { GiftedChat, Bubble, Send, Time } from 'react-native-gifted-chat';
 import Icon from 'react-native-vector-icons/MaterialIcons';
-import WebSocketService from '../../api/websocket';
+
+import { useAuth } from '../../context/AuthContext';
 import MessagingService from '../../services/messaging';
-import { format } from 'date-fns';
+import WebSocketService from '../../api/websocket';
+
+const PAGE_SIZE = 20;
 
 const ChatScreen = () => {
-  const [messages, setMessages] = useState([]);
-  const [inputText, setInputText] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSending, setIsSending] = useState(false);
-  const flatListRef = useRef(null);
   const { user } = useAuth();
   const route = useRoute();
   const navigation = useNavigation();
@@ -32,373 +27,290 @@ const ChatScreen = () => {
   const contactId = route.params?.contactId;
   const contactName = route.params?.contactName;
 
-  const loadMessages = useCallback(async () => {
-    if (!user || !contactId) return;
+  const [messages, setMessages] = useState([]);
+  const [page, setPage] = useState(0);
+  const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
+  const [isLoadingEarlier, setIsLoadingEarlier] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSending, setIsSending] = useState(false);
 
-    try {
-      const chatMessages = await MessagingService.getMessages(
-        user.userId,
-        contactId,
-        50,
-        0,
-      );
-      setMessages(chatMessages);
+  /* --------------------------------------------------
+     Helpers
+  -------------------------------------------------- */
 
-      // Mark messages as read
-      await MessagingService.markAsRead(user.userId, contactId);
-    } catch (error) {
-      Alert.alert('Error', 'Failed to load messages');
-      console.error(error);
-    } finally {
-      setIsLoading(false);
+  const sortMessages = msgs =>
+    [...msgs].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+  // 🔥 FIXED: defensive normalization
+  const normalizeIncoming = signal => {
+    const text = signal.content ?? signal.data?.content ?? '';
+
+    if (!text) {
+      console.warn('Dropped message with empty content', signal);
+      return null;
     }
-  }, [user, contactId]);
+
+    return {
+      _id:
+        signal.messageId ||
+        signal.localId ||
+        `ws_${Date.now()}_${Math.random()}`,
+      text,
+      createdAt: new Date(signal.timestamp || Date.now()),
+      user: {
+        _id: signal.sender,
+        name: signal.sender === user.userId ? 'You' : contactName,
+      },
+      sent: signal.sender === user.userId,
+      received: signal.sender !== user.userId,
+      pending: false,
+    };
+  };
+
+  const formatFromDB = useCallback(
+    rows =>
+      rows.map(m => ({
+        _id: m.local_id || m.message_id || m.id,
+        text: m.content,
+        createdAt: new Date(m.timestamp),
+        user: {
+          _id: m.sender_id,
+          name: m.sender_id === user?.userId ? 'You' : contactName,
+        },
+        sent: m.status !== 'sending',
+        received: m.status === 'read' || m.status === 'delivered',
+        pending: m.status === 'sending',
+      })),
+    [user?.userId, contactName],
+  );
+
+  /* --------------------------------------------------
+     Initial Load + Pagination
+  -------------------------------------------------- */
+
+  const loadMessages = useCallback(
+    async (pageNumber = 0) => {
+      if (!user || !contactId) return;
+
+      try {
+        const offset = pageNumber * PAGE_SIZE;
+
+        const raw = await MessagingService.getMessages(
+          user.userId,
+          contactId,
+          PAGE_SIZE,
+          offset,
+        );
+
+        const formatted = formatFromDB(raw);
+
+        setMessages(prev => {
+          const map = new Map(prev.map(m => [m._id, m]));
+          formatted.forEach(m => map.set(m._id, m));
+          return sortMessages([...map.values()]);
+        });
+
+        setHasEarlierMessages(raw.length === PAGE_SIZE);
+      } catch (e) {
+        Alert.alert('Error', 'Failed to load messages');
+        console.error(e);
+      } finally {
+        setIsLoading(false);
+        setIsLoadingEarlier(false);
+      }
+    },
+    [user, contactId, formatFromDB],
+  );
 
   useEffect(() => {
-    loadMessages();
+    loadMessages(0);
+    return () => WebSocketService.messageHandlers.delete('message');
+  }, [loadMessages]);
 
-    // Set up WebSocket message handler
-    WebSocketService.registerHandler('message', signal => {
-      if (signal.sender === contactId) {
-        MessagingService.saveMessage({
-          messageId: signal.id,
-          senderId: signal.sender,
-          receiverId: signal.receiver,
-          content: signal.data.content,
-          timestamp: signal.timestamp,
-        }).then(() => {
-          loadMessages();
-        });
-      }
-    });
+  const onLoadEarlier = async () => {
+    if (isLoadingEarlier || !hasEarlierMessages) return;
+    setIsLoadingEarlier(true);
+    const nextPage = page + 1;
+    await loadMessages(nextPage);
+    setPage(nextPage);
+  };
 
-    // Set up message acknowledgement handler
-    WebSocketService.registerHandler('message_ack', signal => {
-      MessagingService.updateMessageStatus(
-        signal.data.localId,
-        'delivered',
-        signal.data.messageId,
-      ).then(() => {
-        loadMessages();
+  /* --------------------------------------------------
+     REAL-TIME WebSocket (FIXED)
+  -------------------------------------------------- */
+
+  useEffect(() => {
+    if (!user || !contactId) return;
+
+    const handler = async signal => {
+      const isForThisChat =
+        (signal.sender === contactId && signal.receiver === user.userId) ||
+        (signal.sender === user.userId && signal.receiver === contactId);
+
+      if (!isForThisChat) return;
+
+      const incoming = normalizeIncoming(signal);
+      if (!incoming) return; // 🔥 CRITICAL GUARD
+
+      // UI update FIRST (real-time)
+      setMessages(prev => {
+        if (prev.some(m => m._id === incoming._id)) return prev;
+        return sortMessages([...prev, incoming]);
       });
-    });
 
-    const unsubscribe = navigation.addListener('focus', loadMessages);
-    return unsubscribe;
-  }, [loadMessages, contactId, navigation]);
+      // Save to DB after UI update
+      await MessagingService.saveMessage(signal);
+    };
 
-  const handleSend = async () => {
-    if (!inputText.trim() || !user || !contactId) return;
+    WebSocketService.registerHandler('message', handler);
+    return () => WebSocketService.messageHandlers.delete('message');
+  }, [user, contactId]);
 
-    const messageText = inputText.trim();
-    setInputText('');
-    setIsSending(true);
+  /* --------------------------------------------------
+     SEND MESSAGE (OPTIMISTIC)
+  -------------------------------------------------- */
 
-    try {
-      // Save message locally
-      const result = await MessagingService.sendMessage(
-        user.userId,
-        contactId,
-        messageText,
-      );
+  const onSend = useCallback(
+    async (newMessages = []) => {
+      if (!newMessages.length || !user || !contactId) return;
 
-      if (result.success) {
-        setMessages(prev => [...prev, result.message]);
+      const localId = `local_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2)}`;
 
-        // Send via WebSocket
-        WebSocketService.sendMessage(contactId, messageText);
+      const optimistic = {
+        ...newMessages[0],
+        _id: localId,
+        local_id: localId,
+        createdAt: new Date(),
+        sent: false,
+        received: false,
+        pending: true,
+      };
 
-        // Scroll to bottom
-        setTimeout(() => {
-          flatListRef.current?.scrollToEnd({ animated: true });
-        }, 100);
+      setMessages(prev => sortMessages([...prev, optimistic]));
+      setIsSending(true);
+
+      try {
+        await MessagingService.sendMessage(
+          user.userId,
+          contactId,
+          optimistic.text,
+        );
+
+        WebSocketService.sendMessage(contactId, optimistic.text);
+
+        setMessages(prev =>
+          sortMessages(
+            prev.map(m =>
+              m._id === localId
+                ? { ...m, sent: true, received: true, pending: false }
+                : m,
+            ),
+          ),
+        );
+      } catch (e) {
+        Alert.alert('Error', 'Message failed to send');
+        setMessages(prev =>
+          sortMessages(
+            prev.map(m => (m._id === localId ? { ...m, pending: false } : m)),
+          ),
+        );
+      } finally {
+        setIsSending(false);
       }
-    } catch (error) {
-      Alert.alert('Error', 'Failed to send message');
-    } finally {
-      setIsSending(false);
-    }
-  };
+    },
+    [user, contactId],
+  );
 
-  const formatMessageTime = timestamp => {
-    if (!timestamp) return '';
-    return format(new Date(timestamp), 'HH:mm');
-  };
+  /* --------------------------------------------------
+     UI
+  -------------------------------------------------- */
 
-  const renderMessage = ({ item }) => {
-    const isOwnMessage = item.sender_id === user?.userId;
+  const renderBubble = props => (
+    <Bubble
+      {...props}
+      wrapperStyle={{
+        left: { backgroundColor: '#fff', borderWidth: 1 },
+        right: { backgroundColor: '#007AFF' },
+      }}
+    />
+  );
 
-    return (
-      <View
-        style={[
-          styles.messageContainer,
-          isOwnMessage
-            ? styles.ownMessageContainer
-            : styles.otherMessageContainer,
-        ]}
-      >
-        <View
-          style={[
-            styles.messageBubble,
-            isOwnMessage ? styles.ownMessageBubble : styles.otherMessageBubble,
-          ]}
-        >
-          <Text
-            style={[
-              styles.messageText,
-              isOwnMessage ? styles.ownMessageText : styles.otherMessageText,
-            ]}
-          >
-            {item.content}
-          </Text>
-          <View style={styles.messageFooter}>
-            <Text
-              style={[
-                styles.messageTime,
-                isOwnMessage ? styles.ownMessageTime : styles.otherMessageTime,
-              ]}
-            >
-              {formatMessageTime(item.timestamp)}
-            </Text>
-            {isOwnMessage && (
-              <Icon
-                name={item.status === 'delivered' ? 'done-all' : 'done'}
-                size={14}
-                color={item.status === 'delivered' ? '#007AFF' : '#ADB5BD'}
-                style={styles.statusIcon}
-              />
-            )}
-          </View>
-        </View>
+  const renderSend = props => (
+    <Send {...props} disabled={!props.text || isSending}>
+      <Icon name="send" size={24} color="#007AFF" />
+    </Send>
+  );
+
+  const renderTime = props => (
+    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <Time {...props} />
+      {props.currentMessage.user._id === user.userId &&
+        props.currentMessage.sent && (
+          <Icon
+            name={props.currentMessage.received ? 'done-all' : 'done'}
+            size={14}
+            style={{ marginLeft: 4 }}
+          />
+        )}
+    </View>
+  );
+
+  const renderHeader = () => (
+    <View style={styles.header}>
+      <TouchableOpacity onPress={navigation.goBack}>
+        <Icon name="arrow-back" size={24} />
+      </TouchableOpacity>
+      <View style={{ marginLeft: 12 }}>
+        <Text style={styles.headerName}>{contactName}</Text>
+        <Text style={styles.headerId}>{contactId}</Text>
       </View>
-    );
-  };
+    </View>
+  );
 
   if (isLoading) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color="#007AFF" />
+        <ActivityIndicator size="large" />
       </View>
     );
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-    >
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Icon name="arrow-back" size={24} color="#007AFF" />
-        </TouchableOpacity>
-        <View style={styles.headerInfo}>
-          <Text style={styles.headerName}>{contactName}</Text>
-          <Text style={styles.headerId}>{contactId}</Text>
-        </View>
-        <TouchableOpacity style={styles.callButton}>
-          <Icon name="call" size={24} color="#007AFF" />
-        </TouchableOpacity>
-      </View>
-
-      <FlatList
-        ref={flatListRef}
-        data={messages}
-        renderItem={renderMessage}
-        keyExtractor={(item, index) => {
-          // Generate a unique key from available properties
-          if (item.local_id) return item.local_id;
-          if (item.message_id) return item.message_id;
-          if (item.id) return item.id.toString();
-          return `message-${index}-${Date.now()}`;
-        }}
-        contentContainerStyle={styles.messagesList}
-        onContentSizeChange={() =>
-          flatListRef.current?.scrollToEnd({ animated: true })
-        }
-        onLayout={() => flatListRef.current?.scrollToEnd({ animated: true })}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Icon name="forum" size={64} color="#DEE2E6" />
-            <Text style={styles.emptyText}>No messages yet</Text>
-            <Text style={styles.emptySubText}>
-              Start a conversation with {contactName}
-            </Text>
-          </View>
-        }
+    <View style={styles.container}>
+      {renderHeader()}
+      <GiftedChat
+        messages={messages}
+        onSend={onSend}
+        user={{ _id: user.userId }}
+        renderBubble={renderBubble}
+        renderSend={renderSend}
+        renderTime={renderTime}
+        loadEarlier={hasEarlierMessages}
+        onLoadEarlier={onLoadEarlier}
+        isLoadingEarlier={isLoadingEarlier}
+        infiniteScroll
+        scrollToBottom
       />
-
-      <View style={styles.inputContainer}>
-        <TextInput
-          style={styles.textInput}
-          placeholder="Type a message..."
-          value={inputText}
-          onChangeText={setInputText}
-          multiline
-          maxLength={1000}
-          editable={!isSending}
-        />
-        <TouchableOpacity
-          style={[
-            styles.sendButton,
-            (!inputText.trim() || isSending) && styles.sendButtonDisabled,
-          ]}
-          onPress={handleSend}
-          disabled={!inputText.trim() || isSending}
-        >
-          {isSending ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Icon name="send" size={24} color="#FFFFFF" />
-          )}
-        </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 };
 
+export default ChatScreen;
+
+/* -------------------------------------------------- */
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8F9FA',
-  },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
+  centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
+    padding: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#DEE2E6',
+    backgroundColor: '#fff',
   },
-  headerInfo: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  headerName: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#212529',
-  },
-  headerId: {
-    fontSize: 14,
-    color: '#6C757D',
-  },
-  callButton: {
-    padding: 8,
-  },
-  messagesList: {
-    padding: 16,
-    paddingBottom: 8,
-  },
-  messageContainer: {
-    marginBottom: 8,
-    maxWidth: '80%',
-  },
-  ownMessageContainer: {
-    alignSelf: 'flex-end',
-  },
-  otherMessageContainer: {
-    alignSelf: 'flex-start',
-  },
-  messageBubble: {
-    borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  ownMessageBubble: {
-    backgroundColor: '#007AFF',
-    borderBottomRightRadius: 4,
-  },
-  otherMessageBubble: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#DEE2E6',
-    borderBottomLeftRadius: 4,
-  },
-  messageText: {
-    fontSize: 16,
-    lineHeight: 20,
-  },
-  ownMessageText: {
-    color: '#FFFFFF',
-  },
-  otherMessageText: {
-    color: '#212529',
-  },
-  messageFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  messageTime: {
-    fontSize: 12,
-  },
-  ownMessageTime: {
-    color: 'rgba(255, 255, 255, 0.8)',
-  },
-  otherMessageTime: {
-    color: '#6C757D',
-  },
-  statusIcon: {
-    marginLeft: 4,
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    minHeight: 300,
-  },
-  emptyText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#6C757D',
-    marginTop: 16,
-  },
-  emptySubText: {
-    fontSize: 14,
-    color: '#ADB5BD',
-    textAlign: 'center',
-    marginTop: 8,
-  },
-  inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#DEE2E6',
-  },
-  textInput: {
-    flex: 1,
-    backgroundColor: '#F1F3F5',
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    paddingTop: 10,
-    maxHeight: 100,
-    fontSize: 16,
-    color: '#212529',
-    marginRight: 8,
-  },
-  sendButton: {
-    backgroundColor: '#007AFF',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  sendButtonDisabled: {
-    backgroundColor: '#ADB5BD',
-  },
+  headerName: { fontSize: 18, fontWeight: '600' },
+  headerId: { fontSize: 14, color: '#6C757D' },
 });
-
-export default ChatScreen;

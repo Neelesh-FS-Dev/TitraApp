@@ -19,6 +19,7 @@ import AppNavigator from './src/navigation/AppNavigator';
 import Database from './src/database/db';
 import NetworkService from './src/services/network';
 import AppStateManager from './src/services/appStateManager';
+import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
 
 // Ignore specific warnings
 LogBox.ignoreLogs([
@@ -101,6 +102,7 @@ const App = () => {
               <NavigationContainer>
                 <AppNavigator />
               </NavigationContainer>
+              <IncomingCallOverlay />
             </CallProvider>
           </SocketProvider>
         </AuthProvider>

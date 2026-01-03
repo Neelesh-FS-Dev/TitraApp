@@ -18,6 +18,7 @@ import ChatScreen from '../screens/chat/ChatScreen';
 import IncomingCallScreen from '../screens/call/IncomingCallScreen';
 import AudioCallScreen from '../screens/call/AudioCallScreen';
 import VideoCallScreen from '../screens/call/VideoCallScreen';
+import CallInitiateScreen from '../screens/call/CallInitiateScreen';
 
 const Stack = createStackNavigator();
 
@@ -70,6 +71,32 @@ const AppNavigator = () => {
                 title: route.params?.contactName || 'Chat',
                 presentation: 'card',
               })}
+            />
+            <Stack.Screen
+              name="CallInitiate"
+              component={CallInitiateScreen}
+              options={{
+                headerShown: false,
+                presentation: 'modal',
+              }}
+            />
+            <Stack.Screen
+              name="AudioCall"
+              component={AudioCallScreen}
+              options={{
+                headerShown: false,
+                presentation: 'fullScreenModal',
+                gestureEnabled: false,
+              }}
+            />
+            <Stack.Screen
+              name="VideoCall"
+              component={VideoCallScreen}
+              options={{
+                headerShown: false,
+                presentation: 'fullScreenModal',
+                gestureEnabled: false,
+              }}
             />
           </>
         )}

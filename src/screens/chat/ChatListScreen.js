@@ -17,7 +17,6 @@ import Icon from 'react-native-vector-icons/MaterialIcons';
 import ContactsService from '../../services/contacts';
 import MessagingService from '../../services/messaging';
 import { format } from 'date-fns';
-import Database from '../../database/db'; // Add this line
 
 const ChatListScreen = () => {
   const [chats, setChats] = useState([]);
@@ -27,59 +26,77 @@ const ChatListScreen = () => {
   const { user } = useAuth();
   const navigation = useNavigation();
 
-  // In src/screens/chat/ChatListScreen.js
-  // Update the loadChats function:
-
   const loadChats = useCallback(async () => {
     if (!user) return;
 
     try {
       const contacts = await ContactsService.getContacts(user.userId);
+      console.log('Contacts for chats:', contacts);
+
       const chatsWithMessages = await Promise.all(
         contacts.map(async contact => {
-          const messages = await MessagingService.getMessages(
-            user.userId,
-            contact.contact_id,
-            1,
-            0,
-          );
+          try {
+            // Get last message
+            const messages = await MessagingService.getMessages(
+              user.userId,
+              contact.contact_id,
+              1,
+              0,
+            );
 
-          const lastMessage = messages.length > 0 ? messages[0] : null;
+            const lastMessage = messages.length > 0 ? messages[0] : null;
 
-          // FIXED: Get unread count using the correct method
-          // Remove this incorrect line:
-          // const unreadResults = await MessagingService.executeQuery(
-          //   `SELECT COUNT(*) as count FROM messages
-          //    WHERE sender_id = ? AND receiver_id = ? AND read = 0`,
-          //   [contact.contact_id, user.userId]
-          // );
+            // Get unread count using MessagingService method
+            let unreadCount = 0;
+            try {
+              // First, let's check if we can get messages to count unread
+              const allMessages = await MessagingService.getMessages(
+                user.userId,
+                contact.contact_id,
+                100,
+                0,
+              );
 
-          // Replace with Database call instead:
-          const unreadResults = await Database.executeQuery(
-            `SELECT COUNT(*) as count FROM messages 
-           WHERE sender_id = ? AND receiver_id = ? AND read = 0`,
-            [contact.contact_id, user.userId],
-          );
+              // Count unread messages manually
+              unreadCount = allMessages.filter(
+                msg => msg.sender_id === contact.contact_id && !msg.read,
+              ).length;
 
-          const unreadCount = unreadResults.rows.item(0).count;
+              console.log(`Unread count for ${contact.name}:`, unreadCount);
+            } catch (error) {
+              console.error('Error counting unread messages:', error);
+            }
 
-          return {
-            ...contact,
-            lastMessage: lastMessage?.content,
-            lastMessageTime: lastMessage?.timestamp,
-            unreadCount,
-          };
+            return {
+              ...contact,
+              lastMessage: lastMessage?.content,
+              lastMessageTime: lastMessage?.timestamp,
+              unreadCount,
+            };
+          } catch (error) {
+            console.error(`Error loading chat for ${contact.name}:`, error);
+            return {
+              ...contact,
+              lastMessage: null,
+              lastMessageTime: null,
+              unreadCount: 0,
+            };
+          }
         }),
       );
 
       // Sort by last message time (most recent first)
       const sortedChats = chatsWithMessages.sort((a, b) => {
-        if (!a.lastMessageTime && !b.lastMessageTime) return 0;
+        if (!a.lastMessageTime && !b.lastMessageTime) {
+          // If both have no messages, sort by name
+          return a.name.localeCompare(b.name);
+        }
         if (!a.lastMessageTime) return 1;
         if (!b.lastMessageTime) return -1;
         return b.lastMessageTime - a.lastMessageTime;
       });
 
+      console.log('Sorted chats:', sortedChats);
       setChats(sortedChats);
     } catch (error) {
       Alert.alert('Error', 'Failed to load chats');
@@ -114,15 +131,20 @@ const ChatListScreen = () => {
   const formatTime = timestamp => {
     if (!timestamp) return '';
 
-    const date = new Date(timestamp);
-    const now = new Date();
+    try {
+      const date = new Date(timestamp);
+      const now = new Date();
 
-    if (date.toDateString() === now.toDateString()) {
-      return format(date, 'HH:mm');
-    } else if (date.getFullYear() === now.getFullYear()) {
-      return format(date, 'MMM d');
-    } else {
-      return format(date, 'MM/dd/yy');
+      if (date.toDateString() === now.toDateString()) {
+        return format(date, 'HH:mm');
+      } else if (date.getFullYear() === now.getFullYear()) {
+        return format(date, 'MMM d');
+      } else {
+        return format(date, 'MM/dd/yy');
+      }
+    } catch (error) {
+      console.error('Error formatting time:', error);
+      return '';
     }
   };
 
@@ -130,17 +152,18 @@ const ChatListScreen = () => {
     <TouchableOpacity
       style={styles.chatItem}
       onPress={() => handleChatPress(item)}
+      activeOpacity={0.7}
     >
       <View style={styles.avatar}>
         <Text style={styles.avatarText}>
-          {item.name.charAt(0).toUpperCase()}
+          {item.name?.charAt(0)?.toUpperCase() || '?'}
         </Text>
       </View>
 
       <View style={styles.chatInfo}>
         <View style={styles.chatHeader}>
           <Text style={styles.contactName} numberOfLines={1}>
-            {item.name}
+            {item.name || 'Unknown'}
           </Text>
           {item.lastMessageTime && (
             <Text style={styles.timeText}>
@@ -177,8 +200,10 @@ const ChatListScreen = () => {
       ? chats
       : chats.filter(
           chat =>
-            chat.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            chat.contact_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            chat.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            chat.contact_id
+              ?.toLowerCase()
+              .includes(searchQuery.toLowerCase()) ||
             (chat.lastMessage &&
               chat.lastMessage
                 .toLowerCase()
@@ -212,19 +237,21 @@ const ChatListScreen = () => {
           value={searchQuery}
           onChangeText={setSearchQuery}
           clearButtonMode="while-editing"
+          returnKeyType="search"
         />
       </View>
 
       <FlatList
         data={filteredChats}
         renderItem={renderChatItem}
-        keyExtractor={item => item.contact_id}
+        keyExtractor={item => item.contact_id || item.id?.toString()}
         contentContainerStyle={styles.listContainer}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
             colors={['#007AFF']}
+            tintColor="#007AFF"
           />
         }
         ListEmptyComponent={
@@ -238,6 +265,14 @@ const ChatListScreen = () => {
                 ? 'Try a different search'
                 : 'Start a conversation by selecting a contact'}
             </Text>
+            {!searchQuery && (
+              <TouchableOpacity
+                style={styles.emptyButton}
+                onPress={() => navigation.navigate('ContactsTab')}
+              >
+                <Text style={styles.emptyButtonText}>Go to Contacts</Text>
+              </TouchableOpacity>
+            )}
           </View>
         }
       />
@@ -260,7 +295,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#DEE2E6',
+    borderBottomColor: '#E5E5EA',
   },
   headerTitle: {
     fontSize: 20,
@@ -275,7 +310,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     borderWidth: 1,
-    borderColor: '#DEE2E6',
+    borderColor: '#E5E5EA',
   },
   searchIcon: {
     marginRight: 8,
@@ -288,6 +323,7 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     paddingHorizontal: 16,
+    paddingBottom: 20,
   },
   chatItem: {
     flexDirection: 'row',
@@ -334,6 +370,7 @@ const styles = StyleSheet.create({
   timeText: {
     fontSize: 12,
     color: '#6C757D',
+    marginLeft: 8,
   },
   chatPreview: {
     flexDirection: 'row',
@@ -382,6 +419,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 8,
     marginHorizontal: 32,
+  },
+  emptyButton: {
+    backgroundColor: '#007AFF',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+    marginTop: 20,
+  },
+  emptyButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
 

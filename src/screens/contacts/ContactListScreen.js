@@ -1,5 +1,10 @@
 // src/screens/contacts/ContactListScreen.js
-import React, { useState, useEffect, useCallback } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useLayoutEffect,
+} from 'react';
 import {
   View,
   StyleSheet,
@@ -15,7 +20,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import ContactsService from '../../services/contacts';
-import Database from '../../database/db'; // Add this line
+import { useCall } from '../../context/CallContext';
 
 const ContactListScreen = () => {
   const [contacts, setContacts] = useState([]);
@@ -25,45 +30,37 @@ const ContactListScreen = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const { user } = useAuth();
   const navigation = useNavigation();
+  const { startCall } = useCall(); // Add this line
 
-  // Add this function in ContactListScreen.js
-  const debugCheckContacts = async () => {
-    try {
-      const results = await Database.executeQuery(
-        'SELECT * FROM contacts WHERE user_id = ?',
-        [user.userId],
-      );
-
-      console.log('DEBUG - Total contacts in DB:', results.rows.length);
-      for (let i = 0; i < results.rows.length; i++) {
-        console.log('Contact:', results.rows.item(i));
-      }
-    } catch (error) {
-      console.error('DEBUG - Error checking contacts:', error);
-    }
-  };
-
-  // Call it in loadContacts:
   const loadContacts = useCallback(async () => {
-    if (!user) return;
+    if (!user || !user.userId) {
+      console.log('No user found, skipping contact load');
+      setIsLoading(false);
+      setIsRefreshing(false);
+      return;
+    }
 
     try {
-      // DEBUG: Check raw database
-      await debugCheckContacts();
+      console.log('Loading contacts for user:', user.userId);
 
       const contactList = await ContactsService.getContacts(user.userId);
-      console.log('DEBUG - Contacts from service:', contactList);
+      console.log('Contacts loaded successfully:', contactList);
 
       setContacts(contactList);
       setFilteredContacts(contactList);
     } catch (error) {
+      console.error('Error loading contacts:', error);
       Alert.alert('Error', 'Failed to load contacts');
-      console.error(error);
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
   }, [user]);
+
+  useEffect(() => {
+    // Load on initial mount
+    loadContacts();
+  }, [loadContacts]);
 
   useEffect(() => {
     const unsubscribe = navigation.addListener('focus', loadContacts);
@@ -76,8 +73,8 @@ const ContactListScreen = () => {
     } else {
       const filtered = contacts.filter(
         contact =>
-          contact.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          contact.contact_id.toLowerCase().includes(searchQuery.toLowerCase()),
+          contact.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          contact.contact_id?.toLowerCase().includes(searchQuery.toLowerCase()),
       );
       setFilteredContacts(filtered);
     }
@@ -124,6 +121,7 @@ const ContactListScreen = () => {
               loadContacts();
             } catch (error) {
               Alert.alert('Error', 'Failed to delete contact');
+              console.error('Delete contact error:', error);
             }
           },
         },
@@ -131,22 +129,57 @@ const ContactListScreen = () => {
     );
   };
 
-  const handleCallPress = (contact, type) => {
-    // This will be connected to CallContext
-    Alert.alert('Coming Soon', 'Call functionality will be implemented');
+  // Update the handleCallPress function to implement actual call functionality
+  const handleCallPress = async (contact, type) => {
+    try {
+      console.log(`Starting ${type} call to ${contact.name}`);
+
+      // Check if user is logged in
+      if (!user || !user.userId) {
+        Alert.alert('Error', 'Please login to make calls');
+        return;
+      }
+
+      // Start the call
+      const callStarted = await startCall(contact, type);
+
+      if (!callStarted) {
+        Alert.alert('Error', 'Failed to start call. Please try again.');
+      }
+    } catch (error) {
+      console.error('Call error:', error);
+      Alert.alert(
+        'Error',
+        'Failed to start call. Please check permissions and try again.',
+      );
+    }
   };
+
+  // Add header right button for adding contacts
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <TouchableOpacity
+          style={styles.headerButton}
+          onPress={handleAddContact}
+        >
+          <Icon name="person-add" size={24} color="#007AFF" />
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation]);
 
   const renderContact = ({ item }) => (
     <View style={styles.contactCard}>
       <View style={styles.contactInfo}>
         <View style={styles.avatar}>
           <Text style={styles.avatarText}>
-            {item.name.charAt(0).toUpperCase()}
+            {item.name?.charAt(0)?.toUpperCase() || '?'}
           </Text>
         </View>
         <View style={styles.contactDetails}>
-          <Text style={styles.contactName}>{item.name}</Text>
-          <Text style={styles.contactId}>{item.contact_id}</Text>
+          <Text style={styles.contactName}>{item.name || 'Unknown'}</Text>
+          <Text style={styles.contactId}>{item.contact_id || 'No ID'}</Text>
           {item.last_message && (
             <Text style={styles.lastMessage} numberOfLines={1}>
               {item.last_message}
@@ -157,24 +190,27 @@ const ContactListScreen = () => {
 
       <View style={styles.contactActions}>
         <TouchableOpacity
-          style={styles.callButton}
+          style={styles.actionButton}
           onPress={() => handleCallPress(item, 'audio')}
         >
           <Icon name="call" size={24} color="#007AFF" />
+          <Text style={styles.actionText}>Audio</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.videoButton}
+          style={styles.actionButton}
           onPress={() => handleCallPress(item, 'video')}
         >
           <Icon name="videocam" size={24} color="#007AFF" />
+          <Text style={styles.actionText}>Video</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.chatButton}
+          style={styles.actionButton}
           onPress={() => handleContactPress(item)}
         >
           <Icon name="chat" size={24} color="#007AFF" />
+          <Text style={styles.actionText}>Chat</Text>
         </TouchableOpacity>
       </View>
 
@@ -184,6 +220,7 @@ const ContactListScreen = () => {
           onPress={() => handleEditContact(item)}
         >
           <Icon name="edit" size={20} color="#6C757D" />
+          <Text style={styles.editButtonText}>Edit</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -191,6 +228,7 @@ const ContactListScreen = () => {
           onPress={() => handleDeleteContact(item)}
         >
           <Icon name="delete" size={20} color="#DC3545" />
+          <Text style={styles.deleteButtonText}>Delete</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -200,6 +238,7 @@ const ContactListScreen = () => {
     return (
       <View style={styles.centered}>
         <ActivityIndicator size="large" color="#007AFF" />
+        <Text style={styles.loadingText}>Loading contacts...</Text>
       </View>
     );
   }
@@ -208,9 +247,6 @@ const ContactListScreen = () => {
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Contacts</Text>
-        <TouchableOpacity style={styles.addButton} onPress={handleAddContact}>
-          <Icon name="person-add" size={24} color="#FFFFFF" />
-        </TouchableOpacity>
       </View>
 
       <View style={styles.searchContainer}>
@@ -226,19 +262,21 @@ const ContactListScreen = () => {
           value={searchQuery}
           onChangeText={setSearchQuery}
           clearButtonMode="while-editing"
+          returnKeyType="search"
         />
       </View>
 
       <FlatList
         data={filteredContacts}
         renderItem={renderContact}
-        keyExtractor={item => item.contact_id}
+        keyExtractor={item => item.contact_id || item.id?.toString()}
         contentContainerStyle={styles.listContainer}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
             colors={['#007AFF']}
+            tintColor="#007AFF"
           />
         }
         ListEmptyComponent={
@@ -277,28 +315,26 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#6C757D',
+  },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#DEE2E6',
+    borderBottomColor: '#E5E5EA',
   },
   headerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
     color: '#212529',
   },
-  addButton: {
-    backgroundColor: '#007AFF',
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
+  headerButton: {
+    marginRight: 16,
+    padding: 4,
   },
   searchContainer: {
     flexDirection: 'row',
@@ -308,7 +344,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     borderWidth: 1,
-    borderColor: '#DEE2E6',
+    borderColor: '#E5E5EA',
   },
   searchIcon: {
     marginRight: 8,
@@ -320,7 +356,8 @@ const styles = StyleSheet.create({
     color: '#212529',
   },
   listContainer: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingBottom: 20,
   },
   contactCard: {
     backgroundColor: '#FFFFFF',
@@ -328,9 +365,9 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 12,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
-    shadowRadius: 2,
+    shadowRadius: 3,
     elevation: 2,
   },
   contactInfo: {
@@ -377,27 +414,45 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#F1F3F5',
     paddingTop: 12,
+    marginBottom: 8,
   },
-  callButton: {
+  actionButton: {
+    alignItems: 'center',
     padding: 8,
+    flex: 1,
   },
-  videoButton: {
-    padding: 8,
-  },
-  chatButton: {
-    padding: 8,
+  actionText: {
+    fontSize: 12,
+    color: '#007AFF',
+    marginTop: 4,
   },
   editActions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    marginTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F3F5',
+    paddingTop: 8,
   },
   editButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
     padding: 4,
-    marginRight: 12,
+    marginRight: 16,
+  },
+  editButtonText: {
+    fontSize: 12,
+    color: '#6C757D',
+    marginLeft: 4,
   },
   deleteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
     padding: 4,
+  },
+  deleteButtonText: {
+    fontSize: 12,
+    color: '#DC3545',
+    marginLeft: 4,
   },
   emptyContainer: {
     flex: 1,

@@ -8,61 +8,46 @@ import {
   StatusBar,
   Dimensions,
   Animated,
+  Alert,
 } from 'react-native';
 import { RTCView } from 'react-native-webrtc';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { useCall } from '../../context/CallContext';
-import useWebRTC from '../../hooks/useWebRTC';
+import useWebRTCCall from '../../hooks/useWebRTCCall';
 
 const { width, height } = Dimensions.get('window');
 
-const VideoCallScreen = ({ route, navigation }) => {
+const VideoCallScreen = () => {
+  const navigation = useNavigation();
+  const route = useRoute();
   const { activeCall, endCall } = useCall();
-  const [callDuration, setCallDuration] = useState(0);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isVideoOn, setIsVideoOn] = useState(true);
-  const [isSpeakerOn, setIsSpeakerOn] = useState(false);
-  const [isFrontCamera, setIsFrontCamera] = useState(true);
-  const [showControls, setShowControls] = useState(true);
-
-  const controlsOpacity = useRef(new Animated.Value(1)).current;
-  const controlsTimeout = useRef(null);
-
   const {
     localStream,
     remoteStream,
-    setupLocalMedia,
-    createOffer,
-    createAnswer,
-    handleAnswer,
-    addIceCandidate,
+    callState,
+    isMuted,
+    isSpeakerOn,
+    isVideoOn,
+    isFrontCamera,
     toggleMute,
-    toggleCamera,
+    toggleVideo,
+    toggleSpeaker,
     switchCamera,
-    endCall: endWebRTCCall,
-  } = useWebRTC();
+    cleanupCall,
+  } = useWebRTCCall();
+
+  const [callDuration, setCallDuration] = useState(0);
+  const [showControls, setShowControls] = useState(true);
+  const controlsOpacity = useRef(new Animated.Value(1)).current;
+  const controlsTimeout = useRef(null);
+  const contact = activeCall?.contact || route.params?.contact;
 
   useEffect(() => {
-    // Start timer for call duration
+    // Start call timer
     const timer = setInterval(() => {
       setCallDuration(prev => prev + 1);
     }, 1000);
-
-    // Initialize WebRTC
-    const initCall = async () => {
-      try {
-        await setupLocalMedia(true); // Video call
-        if (activeCall?.direction === 'outgoing') {
-          const offer = await createOffer(activeCall.contact.contact_id);
-          // Send offer via WebSocket
-        }
-      } catch (error) {
-        console.error('Failed to initialize call:', error);
-        endCall();
-      }
-    };
-
-    initCall();
 
     // Auto-hide controls after 3 seconds
     hideControlsAfterTimeout();
@@ -72,9 +57,19 @@ const VideoCallScreen = ({ route, navigation }) => {
       if (controlsTimeout.current) {
         clearTimeout(controlsTimeout.current);
       }
-      endWebRTCCall();
     };
   }, []);
+
+  useEffect(() => {
+    // Handle call state changes
+    if (callState === 'ended') {
+      Alert.alert(
+        'Call Ended',
+        `Call duration: ${formatDuration(callDuration)}`,
+        [{ text: 'OK', onPress: () => navigation.goBack() }],
+      );
+    }
+  }, [callState, callDuration, navigation]);
 
   const hideControlsAfterTimeout = () => {
     if (controlsTimeout.current) {
@@ -103,6 +98,12 @@ const VideoCallScreen = ({ route, navigation }) => {
     hideControlsAfterTimeout();
   };
 
+  const handleEndCall = () => {
+    cleanupCall();
+    endCall();
+    navigation.goBack();
+  };
+
   const formatDuration = seconds => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -111,37 +112,22 @@ const VideoCallScreen = ({ route, navigation }) => {
       .padStart(2, '0')}`;
   };
 
-  const handleToggleMute = () => {
-    toggleMute();
-    setIsMuted(!isMuted);
-  };
-
-  const handleToggleVideo = () => {
-    toggleCamera();
-    setIsVideoOn(!isVideoOn);
-  };
-
-  const handleToggleSpeaker = () => {
-    setIsSpeakerOn(!isSpeakerOn);
-    // Implement speaker toggle logic
-  };
-
-  const handleSwitchCamera = () => {
-    switchCamera();
-    setIsFrontCamera(!isFrontCamera);
-  };
-
-  const handleEndCall = () => {
-    endCall();
-    navigation.goBack();
-  };
-
-  if (!activeCall) {
+  if (!contact) {
     return null;
   }
 
-  const contactName =
-    activeCall.contact?.name || activeCall.callerName || 'Unknown';
+  const getCallStatusText = () => {
+    switch (callState) {
+      case 'ringing':
+        return 'Ringing...';
+      case 'connecting':
+        return 'Connecting...';
+      case 'connected':
+        return '';
+      default:
+        return 'Calling...';
+    }
+  };
 
   return (
     <View style={styles.container} onTouchStart={showControlsWithTimeout}>
@@ -152,12 +138,22 @@ const VideoCallScreen = ({ route, navigation }) => {
       />
 
       {/* Remote Video Stream */}
-      {remoteStream && (
+      {remoteStream ? (
         <RTCView
           streamURL={remoteStream.toURL()}
           style={styles.remoteVideo}
           objectFit="cover"
         />
+      ) : (
+        <View style={styles.remoteVideoPlaceholder}>
+          <View style={styles.placeholderAvatar}>
+            <Text style={styles.placeholderAvatarText}>
+              {contact.name.charAt(0).toUpperCase()}
+            </Text>
+          </View>
+          <Text style={styles.placeholderName}>{contact.name}</Text>
+          <Text style={styles.placeholderStatus}>{getCallStatusText()}</Text>
+        </View>
       )}
 
       {/* Local Video Stream (Picture-in-Picture) */}
@@ -180,7 +176,7 @@ const VideoCallScreen = ({ route, navigation }) => {
           {/* Top Bar */}
           <View style={styles.topBar}>
             <View style={styles.contactInfo}>
-              <Text style={styles.contactName}>{contactName}</Text>
+              <Text style={styles.contactName}>{contact.name}</Text>
               <Text style={styles.duration}>
                 {formatDuration(callDuration)}
               </Text>
@@ -194,7 +190,7 @@ const VideoCallScreen = ({ route, navigation }) => {
                 styles.controlButton,
                 isMuted && styles.controlButtonActive,
               ]}
-              onPress={handleToggleMute}
+              onPress={toggleMute}
             >
               <Icon
                 name={isMuted ? 'mic-off' : 'mic'}
@@ -211,7 +207,7 @@ const VideoCallScreen = ({ route, navigation }) => {
                 styles.controlButton,
                 !isVideoOn && styles.controlButtonActive,
               ]}
-              onPress={handleToggleVideo}
+              onPress={toggleVideo}
             >
               <Icon
                 name={isVideoOn ? 'videocam' : 'videocam-off'}
@@ -228,7 +224,7 @@ const VideoCallScreen = ({ route, navigation }) => {
                 styles.controlButton,
                 isSpeakerOn && styles.controlButtonActive,
               ]}
-              onPress={handleToggleSpeaker}
+              onPress={toggleSpeaker}
             >
               <Icon
                 name={isSpeakerOn ? 'volume-up' : 'volume-down'}
@@ -240,7 +236,7 @@ const VideoCallScreen = ({ route, navigation }) => {
 
             <TouchableOpacity
               style={styles.controlButton}
-              onPress={handleSwitchCamera}
+              onPress={switchCamera}
             >
               <Icon name="flip-camera-ios" size={28} color="#FFFFFF" />
               <Text style={styles.controlText}>Flip</Text>
@@ -278,6 +274,40 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  remoteVideoPlaceholder: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#1a1a1a',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  placeholderAvatar: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: '#007AFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  placeholderAvatarText: {
+    fontSize: 48,
+    fontWeight: 'bold',
+    color: '#FFFFFF',
+  },
+  placeholderName: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: '#FFFFFF',
+    marginBottom: 8,
+  },
+  placeholderStatus: {
+    fontSize: 16,
+    color: 'rgba(255, 255, 255, 0.7)',
   },
   localVideoContainer: {
     position: 'absolute',

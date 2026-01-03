@@ -56,7 +56,34 @@ const LoginScreen = ({ navigation }) => {
       ],
     );
   };
+  const checkAllUsers = async () => {
+    try {
+      const results = await Database.executeQuery(
+        'SELECT user_id, name FROM users',
+      );
+      console.log('All registered users:');
+      for (let i = 0; i < results.rows.length; i++) {
+        console.log('User:', results.rows.item(i));
+      }
 
+      Alert.alert(
+        'Registered Users',
+        results.rows.length > 0
+          ? `Found ${results.rows.length} user(s)\n\n` +
+              Array.from(
+                { length: results.rows.length },
+                (_, i) =>
+                  `${results.rows.item(i).name}: ${
+                    results.rows.item(i).user_id
+                  }`,
+              ).join('\n')
+          : 'No users found in database',
+        [{ text: 'OK' }],
+      );
+    } catch (error) {
+      console.error('Error checking users:', error);
+    }
+  };
   return (
     <KeyboardAvoidingView
       style={styles.container}

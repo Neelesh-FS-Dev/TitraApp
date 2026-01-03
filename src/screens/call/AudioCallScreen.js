@@ -1,5 +1,5 @@
 // src/screens/call/AudioCallScreen.js
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   StyleSheet,
@@ -7,54 +7,56 @@ import {
   TouchableOpacity,
   ImageBackground,
   StatusBar,
+  Alert,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { useCall } from '../../context/CallContext';
-import useWebRTC from '../../hooks/useWebRTC';
+import useWebRTCCall from '../../hooks/useWebRTCCall';
 
-const AudioCallScreen = ({ route, navigation }) => {
+const AudioCallScreen = () => {
+  const navigation = useNavigation();
+  const route = useRoute();
   const { activeCall, endCall } = useCall();
-  const [callDuration, setCallDuration] = useState(0);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isSpeakerOn, setIsSpeakerOn] = useState(false);
-
   const {
-    setupLocalMedia,
-    createOffer,
-    createAnswer,
-    handleAnswer,
-    addIceCandidate,
+    callState,
+    isMuted,
+    isSpeakerOn,
     toggleMute,
-    endCall: endWebRTCCall,
-  } = useWebRTC();
+    toggleSpeaker,
+    cleanupCall,
+  } = useWebRTCCall();
+
+  const [callDuration, setCallDuration] = useState(0);
+  const contact = activeCall?.contact || route.params?.contact;
 
   useEffect(() => {
-    // Start timer for call duration
+    // Start call timer
     const timer = setInterval(() => {
       setCallDuration(prev => prev + 1);
     }, 1000);
 
-    // Initialize WebRTC
-    const initCall = async () => {
-      try {
-        await setupLocalMedia(false); // Audio only
-        if (activeCall?.direction === 'outgoing') {
-          const offer = await createOffer(activeCall.contact.contact_id);
-          // Send offer via WebSocket
-        }
-      } catch (error) {
-        console.error('Failed to initialize call:', error);
-        endCall();
-      }
-    };
-
-    initCall();
-
     return () => {
       clearInterval(timer);
-      endWebRTCCall();
     };
   }, []);
+
+  useEffect(() => {
+    // Handle call state changes
+    if (callState === 'ended') {
+      Alert.alert(
+        'Call Ended',
+        `Call duration: ${formatDuration(callDuration)}`,
+        [{ text: 'OK', onPress: () => navigation.goBack() }],
+      );
+    }
+  }, [callState, callDuration, navigation]);
+
+  const handleEndCall = useCallback(() => {
+    cleanupCall();
+    endCall();
+    navigation.goBack();
+  }, [cleanupCall, endCall, navigation]);
 
   const formatDuration = seconds => {
     const mins = Math.floor(seconds / 60);
@@ -64,27 +66,22 @@ const AudioCallScreen = ({ route, navigation }) => {
       .padStart(2, '0')}`;
   };
 
-  const handleToggleMute = () => {
-    toggleMute();
-    setIsMuted(!isMuted);
-  };
-
-  const handleToggleSpeaker = () => {
-    setIsSpeakerOn(!isSpeakerOn);
-    // Implement speaker toggle logic
-  };
-
-  const handleEndCall = () => {
-    endCall();
-    navigation.goBack();
-  };
-
-  if (!activeCall) {
+  if (!contact) {
     return null;
   }
 
-  const contactName =
-    activeCall.contact?.name || activeCall.callerName || 'Unknown';
+  const getCallStatusText = () => {
+    switch (callState) {
+      case 'ringing':
+        return 'Ringing...';
+      case 'connecting':
+        return 'Connecting...';
+      case 'connected':
+        return 'In Call';
+      default:
+        return 'Calling...';
+    }
+  };
 
   return (
     <ImageBackground
@@ -103,15 +100,13 @@ const AudioCallScreen = ({ route, navigation }) => {
           <View style={styles.avatarContainer}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>
-                {contactName.charAt(0).toUpperCase()}
+                {contact.name.charAt(0).toUpperCase()}
               </Text>
             </View>
           </View>
 
-          <Text style={styles.contactName}>{contactName}</Text>
-          <Text style={styles.callStatus}>
-            {activeCall.direction === 'outgoing' ? 'Calling...' : 'In Call'}
-          </Text>
+          <Text style={styles.contactName}>{contact.name}</Text>
+          <Text style={styles.callStatus}>{getCallStatusText()}</Text>
           <Text style={styles.duration}>{formatDuration(callDuration)}</Text>
 
           <View style={styles.controlsContainer}>
@@ -120,7 +115,7 @@ const AudioCallScreen = ({ route, navigation }) => {
                 styles.controlButton,
                 isMuted && styles.controlButtonActive,
               ]}
-              onPress={handleToggleMute}
+              onPress={toggleMute}
             >
               <Icon
                 name={isMuted ? 'mic-off' : 'mic'}
@@ -137,7 +132,7 @@ const AudioCallScreen = ({ route, navigation }) => {
                 styles.controlButton,
                 isSpeakerOn && styles.controlButtonActive,
               ]}
-              onPress={handleToggleSpeaker}
+              onPress={toggleSpeaker}
             >
               <Icon
                 name={isSpeakerOn ? 'volume-up' : 'volume-down'}
