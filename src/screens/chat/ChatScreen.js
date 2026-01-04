@@ -24,14 +24,14 @@ import Icon from 'react-native-vector-icons/MaterialIcons';
 
 import { useAuth } from '../../context/AuthContext';
 import MessagingService from '../../services/messaging';
-import WebSocketService from '../../api/websocket';
+import { useSocket } from '../../context/SocketContext';
 
 const PAGE_SIZE = 20;
 
 const ChatScreen = () => {
   const { user } = useAuth();
   const route = useRoute();
-  const navigation = useNavigation();
+  const { lastMessageEvent, sendMessage } = useSocket();
 
   const contactId = route.params?.contactId;
   const contactName = route.params?.contactName;
@@ -54,31 +54,19 @@ const ChatScreen = () => {
   const sortMessages = msgs =>
     [...msgs].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
-  const normalizeIncoming = signal => {
-    const text = signal.content ?? signal.data?.content ?? '';
-
-    if (!text) {
-      console.warn('Dropped message with empty content', signal);
-      return null;
-    }
-
-    return {
-      _id:
-        signal.messageId ||
-        signal.localId ||
-        `ws_${Date.now()}_${Math.random()}`,
-      text,
-      createdAt: new Date(signal.timestamp || Date.now()),
-      user: {
-        _id: signal.sender,
-        name: signal.sender === user.userId ? 'You' : contactName,
-        avatar: signal.sender === user.userId ? null : contactAvatar,
-      },
-      sent: signal.sender === user.userId,
-      received: signal.sender !== user.userId,
-      pending: false,
-    };
-  };
+  const normalizeIncoming = signal => ({
+    _id: signal.id, // ✅ ONLY THIS
+    text: signal.content,
+    createdAt: new Date(signal.timestamp),
+    user: {
+      _id: signal.sender,
+      name: signal.sender === user.userId ? 'You' : contactName,
+      avatar: signal.sender === user.userId ? null : contactAvatar,
+    },
+    sent: signal.sender === user.userId,
+    received: signal.sender !== user.userId,
+    pending: false,
+  });
 
   const formatFromDB = useCallback(
     rows =>
@@ -97,6 +85,24 @@ const ChatScreen = () => {
       })),
     [user?.userId, contactName, contactAvatar],
   );
+  useEffect(() => {
+    if (!lastMessageEvent || !user) return;
+    console.log(lastMessageEvent, 'last');
+    const isForThisChat =
+      (lastMessageEvent.sender === contactId &&
+        lastMessageEvent.receiver === user.userId) ||
+      (lastMessageEvent.sender === user.userId &&
+        lastMessageEvent.receiver === contactId);
+
+    if (!isForThisChat) return;
+
+    const incoming = normalizeIncoming(lastMessageEvent);
+    if (!incoming) return;
+    setMessages(prev => {
+      if (prev.some(m => m._id === incoming._id)) return prev;
+      return GiftedChat.append(prev, incoming);
+    });
+  }, [lastMessageEvent, user, contactId]);
 
   /* --------------------------------------------------
      Initial Load + Enhanced Pagination
@@ -143,7 +149,7 @@ const ChatScreen = () => {
 
   useEffect(() => {
     loadMessages(0);
-    return () => WebSocketService.messageHandlers.delete('message');
+    // return () => WebSocketService.messageHandlers.delete('message');
   }, [loadMessages]);
 
   const onLoadEarlier = async () => {
@@ -154,95 +160,26 @@ const ChatScreen = () => {
     setPage(nextPage);
   };
 
-  /* --------------------------------------------------
-     REAL-TIME WebSocket
-  -------------------------------------------------- */
-
-  useEffect(() => {
-    if (!user || !contactId) return;
-
-    const handler = async signal => {
-      const isForThisChat =
-        (signal.sender === contactId && signal.receiver === user.userId) ||
-        (signal.sender === user.userId && signal.receiver === contactId);
-
-      if (!isForThisChat) return;
-
-      const incoming = normalizeIncoming(signal);
-      if (!incoming) return;
-
-      setMessages(prev => {
-        if (prev.some(m => m._id === incoming._id)) return prev;
-        return sortMessages([...prev, incoming]);
-      });
-
-      await MessagingService.saveMessage(signal);
-    };
-
-    WebSocketService.registerHandler('message', handler);
-    return () => WebSocketService.messageHandlers.delete('message');
-  }, [user, contactId, contactName, contactAvatar]);
-
-  /* --------------------------------------------------
-     SEND MESSAGE (OPTIMISTIC)
-  -------------------------------------------------- */
-
   const onSend = useCallback(
     async (newMessages = []) => {
-      if (!newMessages.length || !user || !contactId) return;
+      if (!newMessages.length) return;
 
-      const localId = `local_${Date.now()}_${Math.random()
-        .toString(36)
-        .slice(2)}`;
+      const text = newMessages[0].text;
 
       const optimistic = {
         ...newMessages[0],
-        _id: localId,
-        local_id: localId,
-        createdAt: new Date(),
+        pending: true,
         sent: false,
         received: false,
-        pending: true,
       };
 
       setMessages(prev => sortMessages([...prev, optimistic]));
-      setIsSending(true);
 
-      try {
-        await MessagingService.sendMessage(
-          user.userId,
-          contactId,
-          optimistic.text,
-        );
-
-        WebSocketService.sendMessage(contactId, optimistic.text);
-
-        setMessages(prev =>
-          sortMessages(
-            prev.map(m =>
-              m._id === localId
-                ? { ...m, sent: true, received: true, pending: false }
-                : m,
-            ),
-          ),
-        );
-      } catch (e) {
-        Alert.alert('Error', 'Message failed to send');
-        setMessages(prev =>
-          sortMessages(
-            prev.map(m => (m._id === localId ? { ...m, pending: false } : m)),
-          ),
-        );
-      } finally {
-        setIsSending(false);
-      }
+      await MessagingService.sendMessage(user.userId, contactId, text);
+      sendMessage(contactId, text);
     },
-    [user, contactId],
+    [user, contactId, sendMessage],
   );
-
-  /* --------------------------------------------------
-     UI Components
-  -------------------------------------------------- */
 
   const renderBubble = props => (
     <Bubble

@@ -9,17 +9,10 @@ class MessagingService {
   -------------------------------------------------- */
 
   async sendMessage(senderId, receiverId, content) {
+    const localId = uuidv4();
+    const timestamp = Date.now();
+
     try {
-      const localId = uuidv4();
-      const timestamp = Date.now();
-
-      console.log('Sending message:', {
-        localId,
-        senderId,
-        receiverId,
-        content,
-      });
-
       await Database.executeQuery(
         `INSERT INTO messages 
          (local_id, sender_id, receiver_id, content, status, timestamp, delivered, read)
@@ -48,40 +41,33 @@ class MessagingService {
 
   async saveMessage(signal) {
     try {
-      const { messageId, localId, sender, receiver, content, timestamp } = {
+      const normalized = {
         messageId: signal.messageId || signal.id,
-        localId: signal.localId || signal.messageId || signal.id,
+        localId: signal.localId || signal.messageId || signal.id || uuidv4(),
         sender: signal.sender,
         receiver: signal.receiver,
         content: signal.content || signal.data?.content,
         timestamp: signal.timestamp || Date.now(),
       };
 
-      console.log('Saving received message:', {
-        messageId,
-        sender,
-        receiver,
-        content,
-      });
-
       await Database.executeQuery(
         `INSERT OR REPLACE INTO messages
          (local_id, message_id, sender_id, receiver_id, content, status, timestamp, delivered, read)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          localId,
-          messageId,
-          sender,
-          receiver,
-          content,
+          normalized.localId,
+          normalized.messageId,
+          normalized.sender,
+          normalized.receiver,
+          normalized.content,
           'delivered',
-          timestamp,
+          normalized.timestamp,
           1,
           0,
         ],
       );
 
-      return { success: true, local_id: localId };
+      return { success: true, local_id: normalized.localId };
     } catch (error) {
       console.error('Failed to save incoming message:', error);
       throw error;
@@ -108,10 +94,29 @@ class MessagingService {
         messages.push(results.rows.item(i));
       }
 
-      // 🔥 DO NOT reverse — UI controls ordering
       return messages;
     } catch (error) {
       console.error('Failed to get messages:', error);
+      throw error;
+    }
+  }
+
+  /* --------------------------------------------------
+     DELIVERY RECEIPTS
+  -------------------------------------------------- */
+
+  async markAsDelivered(messageId) {
+    try {
+      await Database.executeQuery(
+        `UPDATE messages
+         SET delivered = 1, status = 'delivered'
+         WHERE message_id = ?`,
+        [messageId],
+      );
+
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to mark message as delivered:', error);
       throw error;
     }
   }
@@ -136,8 +141,22 @@ class MessagingService {
     }
   }
 
+  async markMessageRead(messageId) {
+    try {
+      await Database.executeQuery(
+        `UPDATE messages SET read = 1 WHERE message_id = ?`,
+        [messageId],
+      );
+
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to mark message read:', error);
+      throw error;
+    }
+  }
+
   /* --------------------------------------------------
-     STATUS UPDATE (ACK / DELIVERED)
+     SERVER ACK / STATUS UPDATE
   -------------------------------------------------- */
 
   async updateMessageStatus(localId, status, messageId = null) {
@@ -145,7 +164,7 @@ class MessagingService {
       if (messageId) {
         await Database.executeQuery(
           `UPDATE messages
-           SET status = ?, message_id = ?
+           SET status = ?, message_id = ?, delivered = 1
            WHERE local_id = ?`,
           [status, messageId, localId],
         );
@@ -163,8 +182,26 @@ class MessagingService {
     }
   }
 
+  async applyServerAck({ localId, messageId }) {
+    try {
+      await Database.executeQuery(
+        `UPDATE messages
+         SET status = 'sent',
+             message_id = ?,
+             delivered = 1
+         WHERE local_id = ?`,
+        [messageId, localId],
+      );
+
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to apply server ACK:', error);
+      throw error;
+    }
+  }
+
   /* --------------------------------------------------
-     UNSENT MESSAGES (OFFLINE SUPPORT)
+     UNSENT / OFFLINE SUPPORT
   -------------------------------------------------- */
 
   async getUnsentMessages(userId) {
@@ -184,6 +221,38 @@ class MessagingService {
       return messages;
     } catch (error) {
       console.error('Failed to get unsent messages:', error);
+      throw error;
+    }
+  }
+
+  async resendUnsentMessages(userId, sendFn) {
+    const unsent = await this.getUnsentMessages(userId);
+
+    for (const msg of unsent) {
+      try {
+        await sendFn(msg);
+      } catch (error) {
+        console.warn('Resend failed for message:', msg.local_id);
+      }
+    }
+  }
+
+  /* --------------------------------------------------
+     CLEANUP
+  -------------------------------------------------- */
+
+  async deleteConversation(userId, contactId) {
+    try {
+      await Database.executeQuery(
+        `DELETE FROM messages
+         WHERE (sender_id = ? AND receiver_id = ?)
+            OR (sender_id = ? AND receiver_id = ?)`,
+        [userId, contactId, contactId, userId],
+      );
+
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to delete conversation:', error);
       throw error;
     }
   }

@@ -17,12 +17,13 @@ import { useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import ContactsService from '../../services/contacts';
 import MessagingService from '../../services/messaging';
-import WebSocketService from '../../api/websocket';
 import { format } from 'date-fns';
+import { useSocket } from '../../context/SocketContext';
 
 const ChatListScreen = () => {
   const { user } = useAuth();
   const navigation = useNavigation();
+  const { lastMessageEvent } = useSocket();
 
   const [chats, setChats] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,6 +51,32 @@ const ChatListScreen = () => {
   /* --------------------------------------------------
      Load Chats
   -------------------------------------------------- */
+  useEffect(() => {
+    if (!lastMessageEvent || !user) return;
+
+    const { sender, receiver, content, timestamp } = lastMessageEvent;
+
+    setChats(prev =>
+      prev
+        .map(chat => {
+          const chatId = chat.contact_id;
+          const isThisChat = sender === chatId || receiver === chatId;
+
+          if (!isThisChat) return chat;
+
+          return {
+            ...chat,
+            lastMessage: content,
+            lastMessageTime: timestamp || Date.now(),
+            unreadCount:
+              sender === chatId
+                ? (chat.unreadCount || 0) + 1
+                : chat.unreadCount,
+          };
+        })
+        .sort((a, b) => (b.lastMessageTime || 0) - (a.lastMessageTime || 0)),
+    );
+  }, [lastMessageEvent, user]);
 
   const loadChats = useCallback(async () => {
     if (!user) return;
@@ -119,53 +146,6 @@ const ChatListScreen = () => {
     const unsubscribe = navigation.addListener('focus', loadChats);
     return unsubscribe;
   }, [navigation, loadChats]);
-
-  /* --------------------------------------------------
-     Real-time Chat List Update
-  -------------------------------------------------- */
-
-  useEffect(() => {
-    if (!user) return;
-
-    const handler = signal => {
-      const { sender, receiver, content, timestamp } = signal;
-
-      if (sender !== user.userId && receiver !== user.userId) return;
-
-      setChats(prev =>
-        prev
-          .map(chat => {
-            const chatId = chat.contact_id;
-            const isThisChat = sender === chatId || receiver === chatId;
-
-            if (!isThisChat) return chat;
-
-            return {
-              ...chat,
-              lastMessage: content ?? chat.lastMessage,
-              lastMessageTime: timestamp ?? Date.now(),
-              unreadCount:
-                sender === chatId
-                  ? (chat.unreadCount || 0) + 1
-                  : chat.unreadCount,
-            };
-          })
-          .sort((a, b) => {
-            if (!a.lastMessageTime && !b.lastMessageTime) return 0;
-            if (!a.lastMessageTime) return 1;
-            if (!b.lastMessageTime) return -1;
-            return b.lastMessageTime - a.lastMessageTime;
-          }),
-      );
-    };
-
-    WebSocketService.registerHandler('message', handler);
-    return () => WebSocketService.messageHandlers.delete('message');
-  }, [user]);
-
-  /* --------------------------------------------------
-     UI Actions
-  -------------------------------------------------- */
 
   const handleRefresh = () => {
     setIsRefreshing(true);
