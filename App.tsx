@@ -83,14 +83,14 @@ const App = () => {
     };
   }, []);
 
-  if (!isInitialized) {
-    // You can show a splash screen here
-    return null;
-  }
+  // if (!isInitialized) {
+  //   // You can show a splash screen here
+  //   return null;
+  // }
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
+      <SafeAreaProvider style={{ flex: 1 }}>
         <StatusBar
           barStyle="dark-content"
           backgroundColor="#FFFFFF"
