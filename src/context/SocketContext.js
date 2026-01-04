@@ -44,7 +44,7 @@ export const SocketProvider = ({ children }) => {
       };
 
       await MessagingService.saveMessage(normalized);
-      setLastMessageEvent(normalized); // 🔥 broadcast globally
+      setLastMessageEvent(normalized);
     });
 
     return () => WebSocketService.disconnect();
@@ -89,6 +89,21 @@ export const SocketProvider = ({ children }) => {
     // update typing indicator
   }, []);
 
+  const handleMessageAck = useCallback(async signal => {
+    const { localId, messageId } = signal.data;
+
+    await MessagingService.applyServerAck({
+      localId,
+      messageId,
+    });
+
+    setLastMessageEvent({
+      type: 'message_ack',
+      localId,
+      messageId,
+    });
+  }, []);
+
   const registerHandlers = useCallback(() => {
     if (handlersRegistered.current) return;
 
@@ -98,6 +113,7 @@ export const SocketProvider = ({ children }) => {
     WebSocketService.registerHandler('call_ice_candidate', handleIceCandidate);
     WebSocketService.registerHandler('call_end', handleCallEnd);
     WebSocketService.registerHandler('typing', handleTyping);
+    WebSocketService.registerHandler('message_ack', handleMessageAck);
 
     handlersRegistered.current = true;
   }, [
@@ -107,6 +123,7 @@ export const SocketProvider = ({ children }) => {
     handleIceCandidate,
     handleCallEnd,
     handleTyping,
+    handleMessageAck,
   ]);
 
   const connectWebSocket = useCallback(() => {

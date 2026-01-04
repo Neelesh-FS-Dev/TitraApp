@@ -180,11 +180,11 @@ const ContactListScreen = () => {
         <View style={styles.contactDetails}>
           <Text style={styles.contactName}>{item.name || 'Unknown'}</Text>
           <Text style={styles.contactId}>{item.contact_id || 'No ID'}</Text>
-          {item.last_message && (
+          {/* {item.last_message && (
             <Text style={styles.lastMessage} numberOfLines={1}>
               {item.last_message}
             </Text>
-          )}
+          )} */}
         </View>
       </View>
 

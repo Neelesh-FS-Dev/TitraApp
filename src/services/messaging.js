@@ -236,6 +236,18 @@ class MessagingService {
       }
     }
   }
+  async getLastMessage(userId, contactId) {
+    const result = await Database.executeQuery(
+      `SELECT * FROM messages
+     WHERE (sender_id = ? AND receiver_id = ?)
+        OR (sender_id = ? AND receiver_id = ?)
+     ORDER BY timestamp DESC
+     LIMIT 1`,
+      [userId, contactId, contactId, userId],
+    );
+
+    return result.rows.length ? result.rows.item(0) : null;
+  }
 
   /* --------------------------------------------------
      CLEANUP

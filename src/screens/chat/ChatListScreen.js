@@ -24,15 +24,12 @@ const ChatListScreen = () => {
   const { user } = useAuth();
   const navigation = useNavigation();
   const { lastMessageEvent } = useSocket();
+  console.log(lastMessageEvent, 'labhsabk');
 
   const [chats, setChats] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-
-  /* --------------------------------------------------
-     Helpers
-  -------------------------------------------------- */
 
   const formatTime = timestamp => {
     if (!timestamp) return '';
@@ -48,9 +45,6 @@ const ChatListScreen = () => {
     return format(date, 'MM/dd/yy');
   };
 
-  /* --------------------------------------------------
-     Load Chats
-  -------------------------------------------------- */
   useEffect(() => {
     if (!lastMessageEvent || !user) return;
 
@@ -60,7 +54,7 @@ const ChatListScreen = () => {
       prev
         .map(chat => {
           const chatId = chat.contact_id;
-          const isThisChat = sender === chatId || receiver === chatId;
+          const isThisChat = sender === chatId && receiver === user.userId;
 
           if (!isThisChat) return chat;
 
@@ -86,14 +80,13 @@ const ChatListScreen = () => {
 
       const chatData = await Promise.all(
         contacts.map(async contact => {
-          const messages = await MessagingService.getMessages(
+          const lastMessage = await MessagingService.getLastMessage(
             user.userId,
             contact.contact_id,
-            1,
-            0,
           );
+          console.log(lastMessage, 'lastmessage');
 
-          const lastMessage = messages[0];
+          // const lastMessage = messages[0];
 
           const unreadMessages = await MessagingService.getMessages(
             user.userId,
@@ -153,6 +146,14 @@ const ChatListScreen = () => {
   };
 
   const handleChatPress = contact => {
+    setChats(prev =>
+      prev.map(chat =>
+        chat.contact_id === contact.contact_id
+          ? { ...chat, unreadCount: 0 }
+          : chat,
+      ),
+    );
+
     navigation.navigate('Chat', {
       contactId: contact.contact_id,
       contactName: contact.name,
@@ -190,30 +191,17 @@ const ChatListScreen = () => {
           <Text style={styles.contactName} numberOfLines={1}>
             {item.name || 'Unknown'}
           </Text>
-          {item.lastMessageTime && (
-            <Text style={styles.timeText}>
-              {formatTime(item.lastMessageTime)}
-            </Text>
-          )}
-        </View>
-
-        <View style={styles.chatPreview}>
-          <Text
-            style={[
-              styles.lastMessage,
-              item.unreadCount > 0 && styles.unreadMessage,
-            ]}
-            numberOfLines={1}
-          >
-            {item.lastMessage || 'No messages yet'}
-          </Text>
-
           {item.unreadCount > 0 && (
             <View style={styles.unreadBadge}>
               <Text style={styles.unreadCount}>
                 {item.unreadCount > 99 ? '99+' : item.unreadCount}
               </Text>
             </View>
+          )}
+          {item.lastMessageTime && (
+            <Text style={styles.timeText}>
+              {formatTime(item.lastMessageTime)}
+            </Text>
           )}
         </View>
       </View>
@@ -347,9 +335,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   chatHeader: {
+    alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 4,
   },
   contactName: {
     fontSize: 16,

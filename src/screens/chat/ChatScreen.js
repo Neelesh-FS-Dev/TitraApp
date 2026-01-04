@@ -43,13 +43,18 @@ const ChatScreen = () => {
   const [isLoadingEarlier, setIsLoadingEarlier] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
-  const [isTyping, setIsTyping] = useState(false);
 
   const chatRef = useRef(null);
-
+  const navigation = useNavigation();
   /* --------------------------------------------------
      Helpers
   -------------------------------------------------- */
+  useEffect(() => {
+    if (!user || !contactId) return;
+
+    // 🔥 MARK DB MESSAGES AS READ
+    MessagingService.markAsRead(user.userId, contactId);
+  }, [user, contactId]);
 
   const sortMessages = msgs =>
     [...msgs].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -148,9 +153,16 @@ const ChatScreen = () => {
   );
 
   useEffect(() => {
-    loadMessages(0);
-    // return () => WebSocketService.messageHandlers.delete('message');
-  }, [loadMessages]);
+    const unsubscribe = navigation.addListener('focus', async () => {
+      setMessages([]); // clear stale memory
+      setPage(0);
+      setHasEarlierMessages(false);
+
+      await loadMessages(0, true); // 🔥 LOAD FROM SQLITE
+    });
+
+    return unsubscribe;
+  }, [navigation, loadMessages]);
 
   const onLoadEarlier = async () => {
     if (isLoadingEarlier || !hasEarlierMessages) return;
@@ -173,7 +185,7 @@ const ChatScreen = () => {
         received: false,
       };
 
-      setMessages(prev => sortMessages([...prev, optimistic]));
+      setMessages(prev => GiftedChat.append(prev, optimistic));
 
       await MessagingService.sendMessage(user.userId, contactId, text);
       sendMessage(contactId, text);
