@@ -82,10 +82,7 @@ const LoginScreen = () => {
           fcmToken,
           existingUser: user,
         });
-        navigation.reset({
-          index: 0,
-          routes: [{ name: strings.BottomTab }],
-        });
+        navigation.navigate('MainTabs');
       } catch (error) {
         const err = error;
         const msg =

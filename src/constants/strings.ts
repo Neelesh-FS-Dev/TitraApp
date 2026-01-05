@@ -56,7 +56,7 @@ export const strings: stringsData = {
 	generate_Number: 'Generate Titra number for me.. ',
 	terms: 'Accept terms & Conditions',
 	create_Account: 'Create Account',
-	BottomTab: 'BottomTab',
+	BottomTab: 'MainTabs',
 	ChatListScreen: 'ChatListScreen',
 	CallScreen: 'CallScreen',
 	ContactScreen: 'ContactScreen',
