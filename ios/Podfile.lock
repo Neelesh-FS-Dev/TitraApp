@@ -1994,6 +1994,8 @@ PODS:
     - React-RCTFBReactNativeSpec
     - ReactCommon/turbomodule/core
     - SocketRocket
+  - react-native-full-screen-notification-incoming-call (1.1.0):
+    - React-Core
   - react-native-get-random-values (2.0.0):
     - boost
     - DoubleConversion
@@ -3214,6 +3216,7 @@ DEPENDENCIES:
   - React-logger (from `../node_modules/react-native/ReactCommon/logger`)
   - React-Mapbuffer (from `../node_modules/react-native/ReactCommon`)
   - React-microtasksnativemodule (from `../node_modules/react-native/ReactCommon/react/nativemodule/microtasks`)
+  - react-native-full-screen-notification-incoming-call (from `../node_modules/react-native-full-screen-notification-incoming-call`)
   - react-native-get-random-values (from `../node_modules/react-native-get-random-values`)
   - react-native-keyboard-controller (from `../node_modules/react-native-keyboard-controller`)
   - "react-native-netinfo (from `../node_modules/@react-native-community/netinfo`)"
@@ -3377,6 +3380,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native/ReactCommon"
   React-microtasksnativemodule:
     :path: "../node_modules/react-native/ReactCommon/react/nativemodule/microtasks"
+  react-native-full-screen-notification-incoming-call:
+    :path: "../node_modules/react-native-full-screen-notification-incoming-call"
   react-native-get-random-values:
     :path: "../node_modules/react-native-get-random-values"
   react-native-keyboard-controller:
@@ -3541,6 +3546,7 @@ SPEC CHECKSUMS:
   React-logger: 6ac901f5c7f7321d2be1a40b203bccc2e23411e3
   React-Mapbuffer: 9d33f0f79b6b5705d08d89d8fb9709d1ee655c81
   React-microtasksnativemodule: 1a5a9488d2a05c74ea276c2012df632d8221d169
+  react-native-full-screen-notification-incoming-call: ef19f5becec25968c6270321b07f0a3058ea7d22
   react-native-get-random-values: edbdff6647e5723a6ed4febbbfc17bac8645d08d
   react-native-keyboard-controller: 7e9cfe840f7869968e44dbce5291e118740ef20b
   react-native-netinfo: f0a9899081c185db1de5bb2fdc1c88c202a059ac

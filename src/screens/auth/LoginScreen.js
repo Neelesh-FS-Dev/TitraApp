@@ -31,11 +31,13 @@ import { storage, Token_KEY, User_KEY } from '../../utils/storage';
 import { API } from '../../services/Api';
 import { requestPermissionAndGetToken } from '../../fcm/Notifications';
 import socketServices from '../../services/socketService';
+import { useSnackbar } from '../../utils/SnackbarProvider';
 
 const LoginScreen = () => {
   const navigation = useNavigation();
   const { colors } = useCustomTheme();
   const dispatch = useAppDispatch();
+  const { show } = useSnackbar();
 
   const [phone, setPhone] = useState('+0 ');
   const [password, setPassword] = useState('');
@@ -51,49 +53,49 @@ const LoginScreen = () => {
   );
 
   const handleLogin = async () => {
-    if (helper.isEmptyString(phone)) return;
-    if (phone.length !== 15) return;
-    if (!helper.isValidPassword(password)) return;
-
-    try {
-      setIsLoading(true);
-
-      const fcmToken = await requestPermissionAndGetToken();
-
-      const payload = {
-        phoneNumber: phone,
-        password,
-        fcmToken,
-        voipToken: '',
-        platform: Platform.OS,
-      };
-
-      const response = await API.loginUser(payload);
-      const { token, user } = response.data || {};
-
-      if (!token || !user) return;
-
-      await storage.setItem(Token_KEY, token);
-      await storage.setItem(User_KEY, JSON.stringify(user));
-
-      dispatch(setCredentials(user));
-
-      if (socketServices?.emit) {
+    if (helper.isEmptyString(phone)) {
+      show('Phone Number is Required');
+    } else if (phone.length !== 15) {
+      show('Valid Phone Number is Required');
+    } else if (!helper.isValidPassword(password)) {
+      show(
+        'Password must be at least 8 characters & include an uppercase, lowercase, digit, and special character.',
+      );
+    } else {
+      try {
+        const fcmToken = await requestPermissionAndGetToken();
+        setIsLoading(true);
+        const payload = {
+          phoneNumber: phone,
+          password: password,
+          fcmToken: fcmToken,
+          voipToken: '',
+          platform: Platform.OS,
+        };
+        const { data } = await API.loginUser(payload);
+        const { token, user } = data;
+        storage.setItem(Token_KEY, token);
+        storage.setItem(User_KEY, JSON.stringify(user));
+        dispatch(setCredentials(user));
         socketServices.emit('register', {
-          userId: user._id,
+          userId: user?._id,
           fcmToken,
           existingUser: user,
         });
+        navigation.reset({
+          index: 0,
+          routes: [{ name: strings.BottomTab }],
+        });
+      } catch (error) {
+        const err = error;
+        const msg =
+          err?.response?.data?.message ||
+          err?.message ||
+          'Something went wrong!';
+        show(msg);
+      } finally {
+        setIsLoading(false);
       }
-
-      navigation.reset({
-        index: 0,
-        routes: [{ name: strings.BottomTab }],
-      });
-    } catch (error) {
-      console.log('Login error:', error);
-    } finally {
-      setIsLoading(false);
     }
   };
 

@@ -44,6 +44,7 @@
     "react-i18next": "^16.5.1",
     "react-native": "0.83.1",
     "react-native-fast-image": "^8.6.3",
+    "react-native-full-screen-notification-incoming-call": "^1.1.0",
     "react-native-gesture-handler": "^2.30.0",
     "react-native-get-random-values": "^2.0.0",
     "react-native-gifted-chat": "^3.2.3",

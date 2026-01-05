@@ -1,7 +1,10 @@
+/* eslint-disable react/no-unstable-nested-components */
 import React, { useRef, useState } from 'react';
+import { useNavigation } from '@react-navigation/native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import {
-  Image,
   ImageBackground,
+  Image,
   Platform,
   StyleSheet,
   TextInput,
@@ -9,9 +12,17 @@ import {
   View,
 } from 'react-native';
 
-import { useNavigation } from '@react-navigation/native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
+import {
+  Text,
+  MaskInputText,
+  InputPassword,
+  Button,
+  AlreadyHaveAccount,
+  TermsAndConditions,
+  LoadingPage,
+} from '@src/components';
 
+import { API } from '@src/services/Api';
 import { storage, Token_KEY, User_KEY } from '@src/utills/storage';
 import { setCredentials } from '@src/redux/slices/authSlice';
 import { useAppDispatch } from '@src/redux/store/hooks';
@@ -23,32 +34,48 @@ import helper from '../../utils/helpers';
 import { strings } from '../../constants';
 import { images } from '../../assets/images';
 import { FONTS } from '../../theme/GlobalStyle';
-import {
-  AlreadyHaveAccount,
-  Button,
-  InputPassword,
-  LoadingPage,
-  MaskInputText,
-  Text,
-  TermsAndConditions,
-} from '../../components';
-import { API } from '../../services/Api';
 
 const RegisterScreen = () => {
   const navigation = useNavigation();
   const dispatch = useAppDispatch();
-  const { colors } = useCustomTheme();
-  const { show } = useSnackbar();
 
-  const [phone, setPhone] = useState('+0 ');
-  const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [password, setPassword] = useState('');
+  const [phone, setPhone] = useState('+0 ');
   const [isAccepted, setIsAccepted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const passwordRef = useRef(null);
   const confirmPasswordRef = useRef(null);
 
+  const { colors } = useCustomTheme();
+  const { show } = useSnackbar();
+  const CustomTermsAndConditions = ({ checked, onPress, label }) => {
+    return (
+      <TouchableOpacity
+        style={styles.container1}
+        onPress={onPress}
+        activeOpacity={0.8}
+      >
+        <View
+          style={[
+            styles.checkbox,
+            {
+              borderColor: colors.Primary,
+              backgroundColor: checked ? colors.Primary : '#FFF',
+            },
+          ]}
+        />
+        <Text
+          text={label}
+          textStyle={[
+            FONTS.h14,
+            { color: colors.text, flexShrink: 1, marginLeft: 8 },
+          ]}
+        />
+      </TouchableOpacity>
+    );
+  };
   const handleRegisterUser = async () => {
     if (helper.isEmptyString(phone)) {
       show('Phone Number is Required');
@@ -69,6 +96,7 @@ const RegisterScreen = () => {
 
     try {
       setIsLoading(true);
+
       const fcmToken = await requestPermissionAndGetToken();
 
       const payload = {
@@ -80,20 +108,18 @@ const RegisterScreen = () => {
       };
 
       const { data } = await API.registerUser(payload);
-      const { token, user } = data || {};
+      const { token, user } = data;
 
-      await storage.setItem(Token_KEY, token);
-      await storage.setItem(User_KEY, JSON.stringify(user));
+      storage.setItem(Token_KEY, token);
+      storage.setItem(User_KEY, JSON.stringify(user));
 
       dispatch(setCredentials(user));
 
-      if (socketServices?.emit) {
-        socketServices.emit('register', {
-          userId: user?._id,
-          fcmToken,
-          existingUser: user,
-        });
-      }
+      socketServices.emit('register', {
+        userId: user?._id,
+        fcmToken,
+        existingUser: user,
+      });
 
       navigation.reset({
         index: 0,
@@ -117,7 +143,6 @@ const RegisterScreen = () => {
       setPhone(data?.number);
       show(data?.message);
     } catch (error) {
-      console.log(error.response, 'generateNUmber');
       const msg =
         error?.response?.data?.message ||
         error?.message ||
@@ -150,10 +175,11 @@ const RegisterScreen = () => {
                 <MaskInputText
                   value={phone}
                   setValue={setPhone}
+                  onSubmit={() => {}}
                   icon={
                     <Image
                       source={images.Phone}
-                      style={styles.icon}
+                      style={{ width: 20, height: 20 }}
                       resizeMode="contain"
                     />
                   }
@@ -173,12 +199,12 @@ const RegisterScreen = () => {
                   value={password}
                   reference={passwordRef}
                   onChangeText={setPassword}
-                  onSubmit={() => confirmPasswordRef.current?.focus()}
+                  onSubmit={() => confirmPasswordRef?.current?.focus()}
                   placeholder="Enter your password"
                   leftIcon={
                     <Image
                       source={images.Lock}
-                      style={styles.icon}
+                      style={{ width: 20, height: 20 }}
                       resizeMode="contain"
                     />
                   }
@@ -194,21 +220,21 @@ const RegisterScreen = () => {
                   leftIcon={
                     <Image
                       source={images.Lock}
-                      style={styles.icon}
+                      style={{ width: 20, height: 20 }}
                       resizeMode="contain"
                     />
                   }
                   returnKeyType="done"
                 />
 
-                <TermsAndConditions
+                <CustomTermsAndConditions
                   label={strings.terms}
                   checked={isAccepted}
                   onPress={() => setIsAccepted(!isAccepted)}
                 />
 
                 <Button
-                  isDisabled={!isAccepted}
+                  // isDisabled={isAccepted}
                   text={strings.create_Account}
                   onPress={handleRegisterUser}
                 />
@@ -229,14 +255,47 @@ const RegisterScreen = () => {
 export default RegisterScreen;
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  flex: { flex: 1 },
-  loginBackground: { flex: 1 },
-  content: { flex: 1 },
-  contentContainerStyle: { flex: 1, backgroundColor: '#FFF' },
-  inputContainer: { flex: 0.9 },
-  inputView: { paddingHorizontal: 16, flex: 1 },
-  hitSlop: { top: 20, bottom: 20, left: 20, right: 20 },
-  signUpContainer: { marginTop: 20 },
-  icon: { width: 20, height: 20 },
+  container: {
+    flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  loginBackground: {
+    flex: 1,
+  },
+  content: {
+    flex: 1,
+  },
+  contentContainerStyle: {
+    flex: 1,
+    backgroundColor: '#FFF',
+  },
+  inputContainer: {
+    flex: 0.9,
+  },
+  inputView: {
+    paddingHorizontal: 16,
+    flex: 1,
+  },
+  hitSlop: {
+    top: 20,
+    bottom: 20,
+    left: 20,
+    right: 20,
+  },
+  signUpContainer: {
+    marginTop: 20,
+  },
+  container1: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 16,
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderWidth: 1.5,
+    borderRadius: 4,
+  },
 });
