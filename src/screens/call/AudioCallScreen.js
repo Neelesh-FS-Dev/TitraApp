@@ -85,7 +85,7 @@ const AudioCallScreen = () => {
 
   return (
     <ImageBackground
-      source={require('../../assets/images/bg.jpg')}
+      source={require('../../assets/images/cancel.png')}
       style={styles.container}
       blurRadius={5}
     >

@@ -1,0 +1,21 @@
+diff --git a/node_modules/react-native-full-screen-notification-incoming-call/android/src/main/java/com/reactnativefullscreennotificationincomingcall/IncomingCallActivity.java b/node_modules/react-native-full-screen-notification-incoming-call/android/src/main/java/com/reactnativefullscreennotificationincomingcall/IncomingCallActivity.java
+index 3395f00..984ba9d 100644
+--- a/node_modules/react-native-full-screen-notification-incoming-call/android/src/main/java/com/reactnativefullscreennotificationincomingcall/IncomingCallActivity.java
++++ b/node_modules/react-native-full-screen-notification-incoming-call/android/src/main/java/com/reactnativefullscreennotificationincomingcall/IncomingCallActivity.java
+@@ -93,10 +93,12 @@ public class IncomingCallActivity extends AppCompatActivity implements DefaultHa
+     if (bundle.containsKey("mainComponent") && bundle.getString("mainComponent") != null) {
+       String mainComponent = bundle.getString("mainComponent");
+       setContentView(R.layout.custom_ingcoming_call_rn);
+-      Fragment reactNativeFragment = new ReactFragment.Builder()
+-        .setComponentName(mainComponent)
+-        .setLaunchOptions(bundle)
+-        .build();
++   ReactFragment.Builder builder = new ReactFragment.Builder();
++builder.setComponentName(mainComponent);
++builder.setLaunchOptions(bundle);
++
++Fragment reactNativeFragment = builder.build();
++
+ 
+       getSupportFragmentManager()
+         .beginTransaction()

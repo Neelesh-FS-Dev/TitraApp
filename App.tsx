@@ -1,4 +1,4 @@
-// App.js (Complete)
+// App.js (Complete & Fixed)
 import 'react-native-get-random-values';
 
 import React, { useEffect, useState } from 'react';
@@ -6,6 +6,10 @@ import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar, LogBox } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+
+// Redux
+import { Provider } from 'react-redux';
+import { store } from './src/redux/store/store';
 
 // Context Providers
 import { AuthProvider } from './src/context/AuthContext';
@@ -19,7 +23,11 @@ import AppNavigator from './src/navigation/AppNavigator';
 import Database from './src/database/db';
 import NetworkService from './src/services/network';
 import AppStateManager from './src/services/appStateManager';
+
+// UI / Utils
 import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
+import { SnackbarProvider } from './src/utils/SnackbarProvider';
+import { ColorSchemeProvider } from './src/hooks/useColorScheme';
 
 // Ignore specific warnings
 LogBox.ignoreLogs([
@@ -29,62 +37,55 @@ LogBox.ignoreLogs([
 
 const App = () => {
   const [isInitialized, setIsInitialized] = useState(false);
+
   useEffect(() => {
-    const initializeApp = async () => {
-      try {
-        console.log('Initializing database...');
-        await Database.open();
-        console.log('Database initialized successfully');
+    try {
+      console.log('🚀 Initializing App...');
 
-        // Test database connection
-        const test = await Database.executeQuery(
-          'SELECT name FROM sqlite_master WHERE type="table"',
-        );
-        console.log('Database tables:', test.rows);
-      } catch (error) {
-        console.error('Database initialization failed:', error);
-      }
-    };
+      /* =======================
+         DATABASE (Nitro SQLite)
+      ======================= */
+      Database.open();
+      console.log('✅ Database opened');
 
-    initializeApp();
-  }, []);
-  // In App.tsx, update the cleanup:
-  useEffect(() => {
-    const initializeApp = async () => {
-      try {
-        console.log('Initializing app...');
+      // Optional: quick sanity check
+      const res = Database.execute(
+        `SELECT name FROM sqlite_master WHERE type='table'`,
+      );
+      console.log(
+        '📦 Tables:',
+        res.rows.map(t => t.name),
+      );
 
-        // Initialize database
-        await Database.open();
-        console.log('Database initialized');
+      /* =======================
+         NETWORK MONITOR
+      ======================= */
+      NetworkService.initialize();
+      console.log('✅ Network service initialized');
 
-        // Initialize network monitoring
-        await NetworkService.initialize();
-        console.log('Network service initialized');
+      /* =======================
+         APP STATE MANAGER
+      ======================= */
+      AppStateManager.initialize();
+      console.log('✅ AppState manager initialized');
 
-        // Initialize app state manager
-        AppStateManager.initialize();
-        console.log('App state manager initialized');
-
-        setIsInitialized(true);
-        console.log('App initialization complete');
-      } catch (error) {
-        console.error('Failed to initialize app:', error);
-      }
-    };
-
-    initializeApp();
+      setIsInitialized(true);
+      console.log('🎉 App initialization complete');
+    } catch (error) {
+      console.error('❌ App initialization failed:', error);
+    }
 
     return () => {
-      // Cleanup
-      Database.close();
+      // Cleanup (optional but safe)
+      console.log('🧹 Cleaning up services...');
       NetworkService.cleanup();
       AppStateManager.cleanup();
+      // Database.close(); // Optional for Nitro SQLite
     };
   }, []);
 
+  // Optional splash handling
   // if (!isInitialized) {
-  //   // You can show a splash screen here
   //   return null;
   // }
 
@@ -96,16 +97,23 @@ const App = () => {
           backgroundColor="#FFFFFF"
           translucent={false}
         />
-        <AuthProvider>
-          <SocketProvider>
-            <CallProvider>
-              <NavigationContainer>
-                <AppNavigator />
-              </NavigationContainer>
-              <IncomingCallOverlay />
-            </CallProvider>
-          </SocketProvider>
-        </AuthProvider>
+
+        <Provider store={store}>
+          <AuthProvider>
+            <SocketProvider>
+              <CallProvider>
+                <NavigationContainer>
+                  <ColorSchemeProvider>
+                    <SnackbarProvider>
+                      <AppNavigator />
+                      <IncomingCallOverlay />
+                    </SnackbarProvider>
+                  </ColorSchemeProvider>
+                </NavigationContainer>
+              </CallProvider>
+            </SocketProvider>
+          </AuthProvider>
+        </Provider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

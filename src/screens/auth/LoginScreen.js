@@ -1,240 +1,206 @@
-// src/screens/auth/LoginScreen.js
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
-  View,
-  StyleSheet,
-  TextInput,
-  TouchableOpacity,
-  Text,
-  Alert,
+  Image,
+  ImageBackground,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StatusBar,
+  StyleSheet,
+  View,
 } from 'react-native';
-import { useAuth } from '../../context/AuthContext';
 
-const LoginScreen = ({ navigation }) => {
-  const [userId, setUserId] = useState('');
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { FONTS } from '../../theme/GlobalStyle';
+import { images } from '../../assets/images';
+import helper from '../../utils/helpers';
+import useCustomTheme from '../../hooks/useCustomTheme';
+import { clearAuth, setCredentials } from '../../redux/slices/authSlice';
+import { useAppDispatch } from '../../redux/store/hooks';
+import { clearContacts } from '../../redux/slices/contactSlice';
+import { strings } from '../../constants';
+import {
+  Text,
+  MaskInputText,
+  InputPassword,
+  Button,
+  DontHaveAccount,
+  LoadingPage,
+} from '../../components';
+import { storage, Token_KEY, User_KEY } from '../../utils/storage';
+import { API } from '../../services/Api';
+import { requestPermissionAndGetToken } from '../../fcm/Notifications';
+import socketServices from '../../services/socketService';
+
+const LoginScreen = () => {
+  const navigation = useNavigation();
+  const { colors } = useCustomTheme();
+  const dispatch = useAppDispatch();
+
+  const [phone, setPhone] = useState('+0 ');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { login } = useAuth();
+
+  const passwordRef = useRef(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      dispatch(clearAuth());
+      dispatch(clearContacts());
+    }, [dispatch]),
+  );
 
   const handleLogin = async () => {
-    if (!userId.trim()) {
-      Alert.alert('Error', 'Please enter your User ID');
-      return;
-    }
+    if (helper.isEmptyString(phone)) return;
+    if (phone.length !== 15) return;
+    if (!helper.isValidPassword(password)) return;
 
-    // Validate User ID format
-    const userIdRegex = /^\+0\d{10}$/;
-    if (!userIdRegex.test(userId)) {
-      Alert.alert('Error', 'Invalid User ID format. Format: +0XXXXXXXXXX');
-      return;
-    }
-
-    setIsLoading(true);
     try {
-      const result = await login(userId);
-      if (result.success) {
-        navigation.replace('Main');
-      } else {
-        Alert.alert('Login Failed', result.error || 'Invalid User ID');
+      setIsLoading(true);
+
+      const fcmToken = await requestPermissionAndGetToken();
+
+      const payload = {
+        phoneNumber: phone,
+        password,
+        fcmToken,
+        voipToken: '',
+        platform: Platform.OS,
+      };
+
+      const response = await API.loginUser(payload);
+      const { token, user } = response.data || {};
+
+      if (!token || !user) return;
+
+      await storage.setItem(Token_KEY, token);
+      await storage.setItem(User_KEY, JSON.stringify(user));
+
+      dispatch(setCredentials(user));
+
+      if (socketServices?.emit) {
+        socketServices.emit('register', {
+          userId: user._id,
+          fcmToken,
+          existingUser: user,
+        });
       }
+
+      navigation.reset({
+        index: 0,
+        routes: [{ name: strings.BottomTab }],
+      });
     } catch (error) {
-      Alert.alert('Login Failed', error.message || 'Something went wrong');
+      console.log('Login error:', error);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleForgotUserId = () => {
-    Alert.alert(
-      'Forgot User ID',
-      'If you have forgotten your User ID, you will need to register again. Your contacts and messages are stored locally on your device.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Register', onPress: () => navigation.navigate('Register') },
-      ],
-    );
-  };
-  const checkAllUsers = async () => {
-    try {
-      const results = await Database.executeQuery(
-        'SELECT user_id, name FROM users',
-      );
-      console.log('All registered users:');
-      for (let i = 0; i < results.rows.length; i++) {
-        console.log('User:', results.rows.item(i));
-      }
-
-      Alert.alert(
-        'Registered Users',
-        results.rows.length > 0
-          ? `Found ${results.rows.length} user(s)\n\n` +
-              Array.from(
-                { length: results.rows.length },
-                (_, i) =>
-                  `${results.rows.item(i).name}: ${
-                    results.rows.item(i).user_id
-                  }`,
-              ).join('\n')
-          : 'No users found in database',
-        [{ text: 'OK' }],
-      );
-    } catch (error) {
-      console.error('Error checking users:', error);
-    }
-  };
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-      <ScrollView contentContainerStyle={styles.scrollContainer}>
-        <View style={styles.formContainer}>
-          <Text style={styles.header}>Welcome Back</Text>
-          <Text style={styles.subHeader}>Enter your User ID to login</Text>
+    <View testID="loginScreen" style={styles.container}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle="dark-content"
+      />
 
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>User ID</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="+0XXXXXXXXXX"
-              value={userId}
-              onChangeText={setUserId}
-              editable={!isLoading}
-              keyboardType="phone-pad"
-              maxLength={12}
-              autoCapitalize="none"
-            />
-            <Text style={styles.hint}>Format: +0 followed by 10 digits</Text>
-          </View>
+      <LoadingPage visible={isLoading} />
 
-          <TouchableOpacity
-            style={[styles.button, isLoading && styles.buttonDisabled]}
-            onPress={handleLogin}
-            disabled={isLoading}
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <ImageBackground
+            source={images.LoginBackground}
+            style={styles.loginBackground}
           >
-            <Text style={styles.buttonText}>
-              {isLoading ? 'Logging in...' : 'Login'}
-            </Text>
-          </TouchableOpacity>
+            <View style={styles.content}>
+              <View style={styles.headingView}>
+                <Text
+                  text={strings.Welcome}
+                  textStyle={[FONTS.h26, { color: colors.Primary }]}
+                />
+                <Text
+                  text={strings.Login_Using_Titra}
+                  textStyle={[FONTS.h16, { color: colors.Black, marginTop: 8 }]}
+                />
+              </View>
 
-          <TouchableOpacity
-            style={styles.linkButton}
-            onPress={() => navigation.navigate('Register')}
-            disabled={isLoading}
-          >
-            <Text style={styles.linkText}>Don't have an account? Register</Text>
-          </TouchableOpacity>
+              <View style={styles.inputView}>
+                <MaskInputText
+                  value={phone}
+                  setValue={setPhone}
+                  icon={
+                    <Image
+                      source={images.Phone}
+                      style={styles.icon}
+                      resizeMode="contain"
+                    />
+                  }
+                />
 
-          <TouchableOpacity
-            style={styles.forgotButton}
-            onPress={handleForgotUserId}
-            disabled={isLoading}
-          >
-            <Text style={styles.forgotText}>Forgot User ID?</Text>
-          </TouchableOpacity>
-        </View>
+                <InputPassword
+                  value={password}
+                  reference={passwordRef}
+                  onChangeText={setPassword}
+                  onSubmit={handleLogin}
+                  placeholder="Enter your password"
+                  leftIcon={
+                    <Image
+                      source={images.Lock}
+                      style={styles.icon}
+                      resizeMode="contain"
+                    />
+                  }
+                  returnKeyType="done"
+                />
 
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
-            All data is stored locally on your device
-          </Text>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+                <Button text={strings.Log_IN} onPress={handleLogin} />
+
+                <DontHaveAccount
+                  onSignUpPress={() =>
+                    navigation.navigate(strings.RegisterScreen)
+                  }
+                  containerStyle={styles.signUpContainer}
+                />
+              </View>
+            </View>
+          </ImageBackground>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 };
 
+export default LoginScreen;
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8F9FA',
+  container: { flex: 1 },
+  flex: { flex: 1 },
+  scrollContent: { flex: 1 },
+  loginBackground: { flex: 1 },
+  content: { flex: 1 },
+  headingView: {
+    alignItems: 'center',
+    flex: 0.52,
+    justifyContent: 'flex-end',
   },
-  scrollContainer: {
-    flexGrow: 1,
-    justifyContent: 'space-between',
-  },
-  formContainer: {
-    padding: 24,
-    marginTop: 60,
-  },
-  header: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#212529',
-    marginBottom: 8,
-  },
-  subHeader: {
-    fontSize: 16,
-    color: '#6C757D',
-    marginBottom: 32,
-  },
-  inputContainer: {
-    marginBottom: 24,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#495057',
-    marginBottom: 8,
-  },
-  input: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#DEE2E6',
-    borderRadius: 12,
+  inputView: {
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: '#212529',
+    paddingTop: 10,
+    flex: 0.48,
   },
-  hint: {
-    fontSize: 14,
-    color: '#6C757D',
-    marginTop: 4,
-    marginLeft: 4,
+  signUpContainer: {
+    marginTop: 30,
   },
-  button: {
-    backgroundColor: '#007AFF',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  buttonDisabled: {
-    backgroundColor: '#6C757D',
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  linkButton: {
-    marginTop: 24,
-    alignItems: 'center',
-  },
-  linkText: {
-    color: '#007AFF',
-    fontSize: 16,
-  },
-  forgotButton: {
-    marginTop: 16,
-    alignItems: 'center',
-  },
-  forgotText: {
-    color: '#6C757D',
-    fontSize: 14,
-  },
-  footer: {
-    padding: 24,
-    alignItems: 'center',
-  },
-  footerText: {
-    color: '#6C757D',
-    fontSize: 14,
-    textAlign: 'center',
+  icon: {
+    width: 20,
+    height: 20,
   },
 });
-
-export default LoginScreen;

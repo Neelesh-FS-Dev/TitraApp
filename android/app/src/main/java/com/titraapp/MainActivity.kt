@@ -1,4 +1,4 @@
-package com.titraapp
+package com.latesttitra
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate

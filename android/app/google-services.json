@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1066862016752",
+    "project_id": "titrachatapp",
+    "storage_bucket": "titrachatapp.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1066862016752:android:98f03a05a59adb5a6eaa35",
+        "android_client_info": {
+          "package_name": "com.latesttitra"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAZDtcodYc1kb31DADQ479QCU_NV13hStU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

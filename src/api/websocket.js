@@ -1,28 +1,35 @@
-// src/api/websocket.js
+// src/api/WebSocketService.js
 import { SIGNALING_TYPES, createSignal } from './signaling';
 
 class WebSocketService {
-  constructor() {
-    this.socket = null;
-    this.userId = null;
-    this.userName = null;
+  socket = null;
 
-    this.reconnectAttempts = 0;
-    this.maxReconnectAttempts = 5;
-    this.reconnectTimeout = null;
+  userId = null;
+  userName = null;
 
-    this.messageHandlers = new Map();
-    this.heartbeatInterval = null;
+  /* ================= STATE ================= */
 
-    // Persist callbacks for reconnect
-    this._url = null;
-    this._onOpen = null;
-    this._onClose = null;
-    this._onError = null;
-  }
+  isConnecting = false;
+  isManualDisconnect = false;
+
+  reconnectAttempts = 0;
+  maxReconnectAttempts = 5;
+
+  reconnectTimer = null;
+  heartbeatInterval = null;
+
+  messageHandlers = new Map();
+
+  // Persisted for reconnect
+  _url = null;
+  _onOpen = null;
+  _onClose = null;
+  _onError = null;
+
+  /* ================= CONNECTION ================= */
 
   connect(url, onOpen, onClose, onError) {
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+    if (this.socket?.readyState === WebSocket.OPEN || this.isConnecting) {
       return;
     }
 
@@ -31,111 +38,96 @@ class WebSocketService {
     this._onClose = onClose;
     this._onError = onError;
 
+    this.isConnecting = true;
+    this.isManualDisconnect = false;
+
     this.socket = new WebSocket(url);
 
     this.socket.onopen = () => {
       console.log('WebSocket connected');
+      this.isConnecting = false;
       this.reconnectAttempts = 0;
+
       this.startHeartbeat();
+      this.rebindHandlers();
+
       onOpen?.();
+
+      if (this.userId) {
+        this.identify(this.userId, this.userName);
+      }
     };
 
     this.socket.onmessage = event => {
       try {
         const signal = JSON.parse(event.data);
-        this.handleSignal(signal);
-      } catch (error) {
-        console.error('Failed to parse WebSocket message', error);
+        this.dispatchSignal(signal);
+      } catch (err) {
+        console.error('Invalid WS message', err);
       }
     };
 
     this.socket.onclose = () => {
       console.log('WebSocket disconnected');
+      this.isConnecting = false;
+
       this.stopHeartbeat();
       onClose?.();
-      this.attemptReconnect();
+
+      if (!this.isManualDisconnect) {
+        this.scheduleReconnect();
+      }
     };
 
     this.socket.onerror = () => {
-      const error = new Error(
-        `WebSocket connection failed: ${this.socket?.url}`,
-      );
+      this.isConnecting = false;
+      const error = new Error(`WebSocket error: ${url}`);
       onError?.(error);
     };
   }
 
-  registerHandler(type, handler) {
-    this.messageHandlers.set(type, handler);
-  }
+  disconnect() {
+    this.isManualDisconnect = true;
 
-  unregisterHandler(type) {
-    this.messageHandlers.delete(type);
-  }
+    this.clearReconnectTimer();
+    this.stopHeartbeat();
 
-  handleSignal(signal) {
-    const handler = this.messageHandlers.get(signal.type);
-    if (handler) {
-      handler(signal);
+    if (this.socket) {
+      this.socket.close();
+      this.socket = null;
     }
   }
 
-  sendSignal(type, data, receiver) {
-    if (this.socket?.readyState !== WebSocket.OPEN) return;
+  /* ================= RECONNECT ================= */
 
-    const signal = createSignal(type, data, this.userId, receiver);
-    this.socket.send(JSON.stringify(signal));
+  scheduleReconnect() {
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      console.log('Max reconnect attempts reached');
+      return;
+    }
+
+    const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 30000);
+
+    this.reconnectAttempts += 1;
+
+    this.reconnectTimer = setTimeout(() => {
+      console.log(`Reconnecting (attempt ${this.reconnectAttempts})`);
+      this.connect(this._url, this._onOpen, this._onClose, this._onError);
+    }, delay);
   }
 
-  identify(userId, userName) {
-    this.userId = userId;
-    this.userName = userName;
-
-    this.sendSignal(SIGNALING_TYPES.IDENTIFY, {
-      userId,
-      name: userName,
-    });
+  clearReconnectTimer() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
   }
 
-  sendMessage(receiverId, content) {
-    this.sendSignal(
-      SIGNALING_TYPES.MESSAGE,
-      {
-        content,
-        timestamp: Date.now(),
-      },
-      receiverId,
-    );
-  }
-
-  sendTyping(receiverId, isTyping) {
-    this.sendSignal(SIGNALING_TYPES.TYPING, { isTyping }, receiverId);
-  }
-
-  sendCallOffer(receiverId, offer, callType) {
-    this.sendSignal(
-      SIGNALING_TYPES.CALL_OFFER,
-      {
-        offer,
-        type: callType,
-        name: this.userName,
-      },
-      receiverId,
-    );
-  }
-
-  sendCallAnswer(receiverId, answer) {
-    this.sendSignal(SIGNALING_TYPES.CALL_ANSWER, { answer }, receiverId);
-  }
-
-  sendIceCandidate(receiverId, candidate) {
-    this.sendSignal(SIGNALING_TYPES.CALL_ICE_CANDIDATE, candidate, receiverId);
-  }
-
-  sendCallEnd(receiverId) {
-    this.sendSignal(SIGNALING_TYPES.CALL_END, {}, receiverId);
-  }
+  /* ================= HEARTBEAT ================= */
 
   startHeartbeat() {
+    this.stopHeartbeat();
+
     this.heartbeatInterval = setInterval(() => {
       if (this.socket?.readyState === WebSocket.OPEN) {
         this.sendSignal(SIGNALING_TYPES.HEARTBEAT, {
@@ -152,30 +144,81 @@ class WebSocketService {
     }
   }
 
-  attemptReconnect() {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.log('Max reconnection attempts reached');
-      return;
-    }
+  /* ================= HANDLERS ================= */
 
-    this.reconnectTimeout = setTimeout(() => {
-      this.reconnectAttempts += 1;
-      console.log(`Reconnecting... attempt ${this.reconnectAttempts}`);
-      this.connect(this._url, this._onOpen, this._onClose, this._onError);
-    }, Math.min(1000 * 2 ** this.reconnectAttempts, 30000));
+  registerHandler(type, handler) {
+    this.messageHandlers.set(type, handler);
   }
 
-  disconnect() {
-    this.stopHeartbeat();
+  unregisterHandler(type) {
+    this.messageHandlers.delete(type);
+  }
 
-    if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
-    }
+  rebindHandlers() {
+    // no-op for native WebSocket
+    // kept for symmetry & future protocol swaps
+  }
 
-    if (this.socket) {
-      this.socket.close();
-      this.socket = null;
-    }
+  dispatchSignal(signal) {
+    const handler = this.messageHandlers.get(signal.type);
+    handler?.(signal);
+  }
+
+  /* ================= SIGNAL SEND ================= */
+
+  sendSignal(type, data, receiver) {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+
+    const signal = createSignal(type, data, this.userId, receiver);
+    this.socket.send(JSON.stringify(signal));
+  }
+
+  /* ================= DOMAIN API ================= */
+
+  identify(userId, userName) {
+    this.userId = userId;
+    this.userName = userName;
+
+    this.sendSignal(SIGNALING_TYPES.IDENTIFY, {
+      userId,
+      name: userName,
+    });
+  }
+
+  sendMessage(receiverId, content) {
+    this.sendSignal(
+      SIGNALING_TYPES.MESSAGE,
+      { content, timestamp: Date.now() },
+      receiverId,
+    );
+  }
+
+  sendTyping(receiverId, isTyping) {
+    this.sendSignal(SIGNALING_TYPES.TYPING, { isTyping }, receiverId);
+  }
+
+  sendCallOffer(receiverId, offer, type) {
+    this.sendSignal(
+      SIGNALING_TYPES.CALL_OFFER,
+      { offer, type, name: this.userName },
+      receiverId,
+    );
+  }
+
+  sendCallAnswer(receiverId, answer) {
+    this.sendSignal(SIGNALING_TYPES.CALL_ANSWER, { answer }, receiverId);
+  }
+
+  sendIceCandidate(receiverId, candidate) {
+    this.sendSignal(SIGNALING_TYPES.CALL_ICE_CANDIDATE, candidate, receiverId);
+  }
+
+  sendCallEnd(receiverId) {
+    this.sendSignal(SIGNALING_TYPES.CALL_END, {}, receiverId);
+  }
+
+  isConnected() {
+    return this.socket?.readyState === WebSocket.OPEN;
   }
 }
 

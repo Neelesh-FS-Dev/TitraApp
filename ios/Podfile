@@ -12,7 +12,8 @@ target 'TitraApp' do
   config = use_native_modules!
 
   # 🚫 DO NOT use dynamic frameworks
-  # use_frameworks! :linkage => :static
+use_frameworks! :linkage => :static
+$RNFirebaseAsStaticFramework = true
 
   use_react_native!(
     :path => config[:reactNativePath],

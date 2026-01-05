@@ -1,5 +1,4 @@
-package com.titraapp
-
+package com.latesttitra
 import android.app.Application
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
