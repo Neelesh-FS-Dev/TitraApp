@@ -51,7 +51,7 @@ export const strings: stringsData = {
 	Get_Started: 'Get Started',
 	Create_Account: 'Create an account',
 	Welcome: 'Welcome! ',
-	Login_Using_Titra: 'Login Using Titra No or Mobile No',
+	Login_Using_Titra: 'Login Using Titra No',
 	Log_IN: 'Log In',
 	generate_Number: 'Generate Titra number for me.. ',
 	terms: 'Accept terms & Conditions',

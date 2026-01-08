@@ -1,3 +1,4 @@
+// src/components/Button/index.tsx
 import { useSelector } from 'react-redux';
 import React from 'react';
 import {
@@ -11,8 +12,9 @@ import {
 import { RootState } from '../../redux/store/store';
 import useCustomTheme from '../../hooks/useCustomTheme';
 import { FlexBox, FONTS, HeightStandards } from '../../theme/GlobalStyle';
-import { CustomTheme } from '../../theme/Theme';
 import { Text } from '../../components';
+import { CustomTheme } from '../../theme/Theme';
+
 export type ButtonProps = {
   type?: 'filled' | 'simple' | 'dotted';
   text: string;
@@ -32,6 +34,19 @@ const MainButton: React.FC<ButtonProps> = ({
 }) => {
   const { theme } = useSelector((state: RootState) => state.theme);
   const { colors } = useCustomTheme();
+
+  // Determine default button text color
+  const defaultTextColor =
+    type === 'filled'
+      ? isDisabled
+        ? colors.LightPrimary
+        : theme === 'light'
+        ? colors.White
+        : colors.Black
+      : theme === 'dark'
+      ? colors.Black
+      : colors.White;
+
   return (
     <TouchableOpacity
       disabled={isDisabled}
@@ -65,6 +80,7 @@ const MainButton: React.FC<ButtonProps> = ({
 
 export default MainButton;
 
+// Button background and border styles
 const getButtonStyle = (
   colors: CustomTheme['colors'],
   type: ButtonProps['type'],

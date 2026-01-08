@@ -30,7 +30,8 @@ import AppStateManager from './src/services/appStateManager';
 // UI / Utils
 import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
 import { SnackbarProvider } from './src/utils/SnackbarProvider';
-import { ColorSchemeProvider } from './src/hooks/useColorScheme';
+import { ColorSchemeProvider, useColorScheme } from './src/hooks/useColorScheme';
+import { lightTheme, darkTheme } from './src/theme/Theme';
 import LoadingScreen from './src/components/LoadingScreen';
 
 // Components
@@ -43,6 +44,8 @@ LogBox.ignoreLogs([
 
 const App = () => {
   const [isInitialized, setIsInitialized] = useState(false);
+const { colorScheme } = useColorScheme();
+ const theme = colorScheme === 'dark' ? darkTheme : lightTheme;
   const [initializationError, setInitializationError] = useState(null);
 
   useEffect(() => {
@@ -142,15 +145,16 @@ const App = () => {
             <AuthProvider>
               <SocketProvider>
                 <CallProvider>
-                  <NavigationContainer>
-                    <ColorSchemeProvider>
+                      <ColorSchemeProvider>
+                <NavigationContainer theme={theme}
+                >
                       <SnackbarProvider>
                         <AppNavigator />
                         <IncomingCallOverlay />
                       </SnackbarProvider>
+                </NavigationContainer>
                     </ColorSchemeProvider>
-                  </NavigationContainer>
-                </CallProvider>
+                  </CallProvider>
               </SocketProvider>
             </AuthProvider>
           </PersistGate>

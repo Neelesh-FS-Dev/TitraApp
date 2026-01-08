@@ -1,20 +1,36 @@
-import { StyleProp, Text, TextStyle } from 'react-native';
-import { useTranslation } from 'react-i18next';
+// src/components/Text/index.tsx
 import React from 'react';
+import {
+  Text as RNText,
+  TextProps,
+  StyleProp,
+  TextStyle,
+} from 'react-native';
+import { useTranslation } from 'react-i18next';
 
-type CustomTextProps = {
-	text: string;
-	textStyle?: StyleProp<TextStyle>;
+type CustomTextProps = TextProps & {
+  text?: string;
+  textStyle?: StyleProp<TextStyle>;
 };
 
-const CustomText: React.FC<CustomTextProps> = ({ text, textStyle, ...props }) => {
-	const { t } = useTranslation();
-	const translatedText = t(text);
-	return (
-		<Text style={textStyle} {...props}>
-			{translatedText}
-		</Text>
-	);
+const CustomText: React.FC<CustomTextProps> = ({
+  text,
+  textStyle,
+  style,
+  children,
+  ...rest
+}) => {
+  const { t } = useTranslation();
+
+  return (
+    <RNText
+      {...rest}
+      allowFontScaling={false}
+      style={[style, textStyle]} // textStyle last → overrides everything
+    >
+      {text ? t(text) : children}
+    </RNText>
+  );
 };
 
 export default CustomText;

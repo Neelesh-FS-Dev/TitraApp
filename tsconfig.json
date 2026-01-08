@@ -21,6 +21,6 @@
     "src/screens/chatTwo/components/MessagesList.js",
     "src/hooks/useImage.js",
     "src/screens/chatTwo/components/ReactionContainer.js"
-  ],
+, "src/hooks/useColorScheme.js"  ],
   "exclude": ["**/node_modules", "**/Pods"]
 }

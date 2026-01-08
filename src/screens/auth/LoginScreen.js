@@ -8,6 +8,8 @@ import {
   StatusBar,
   StyleSheet,
   View,
+ Text as RNText 
+
 } from 'react-native';
 
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -123,7 +125,7 @@ const LoginScreen = () => {
               <View style={styles.headingView}>
                 <Text
                   text={strings.Welcome}
-                  textStyle={[FONTS.h26, { color: colors.Primary }]}
+                  textStyle={StyleSheet.flatten([FONTS.h26, { color: colors.Primary }])}
                 />
                 <Text
                   text={strings.Login_Using_Titra}
