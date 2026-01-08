@@ -4,9 +4,13 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 
 // Import screens
-import ContactListScreen from '../screens/contacts/ContactListScreen';
-import ChatListScreen from '../screens/chat/ChatListScreen';
-import SettingsScreen from '../screens/settings/SettingsScreen';
+// import ContactListScreen from '../screens/contacts/ContactListScreen';
+// import SettingsScreen from '../screens/settings/SettingsScreen';
+import SettingsStack from './SettingsStack';
+import ChatListScreen from '../screens/chatTwo/ChatListScreen';
+import ContactScreen from '../screens/contacts/ContactScreen';
+import ContactStack from './ContactStack';
+import ChatStack from './ChatStack';
 
 const Tab = createBottomTabNavigator();
 
@@ -43,11 +47,11 @@ const BottomTabNavigator = () => {
       }}
     >
       <Tab.Screen
-        name="ContactsTab"
-        component={ContactListScreen}
+        name="ContactStack"
+        component={ContactStack}
         options={{
-          title: 'Contacts',
-          tabBarLabel: 'Contacts',
+          title: 'ContactStack',
+          tabBarLabel: 'ContactStack',
           tabBarIcon: ({ color, size }) => (
             <Icon name="contacts" size={size} color={color} />
           ),
@@ -66,11 +70,11 @@ const BottomTabNavigator = () => {
       />
 
       <Tab.Screen
-        name="ChatsTab"
-        component={ChatListScreen}
+        name="ChatStack"
+        component={ChatStack}
         options={{
-          title: 'Chats',
-          tabBarLabel: 'Chats',
+          title: 'ChatStack',
+          tabBarLabel: 'ChatStack',
           tabBarIcon: ({ color, size }) => (
             <Icon name="chat" size={size} color={color} />
           ),
@@ -78,11 +82,11 @@ const BottomTabNavigator = () => {
       />
 
       <Tab.Screen
-        name="SettingsTab"
-        component={SettingsScreen}
+        name="SettingsStack"
+        component={SettingsStack}
         options={{
-          title: 'Settings',
-          tabBarLabel: 'Settings',
+          title: 'SettingsStack',
+          tabBarLabel: 'SettingsStack',
           tabBarIcon: ({ color, size }) => (
             <Icon name="settings" size={size} color={color} />
           ),

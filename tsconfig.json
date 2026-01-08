@@ -7,7 +7,20 @@
     "**/*.ts",
     "**/*.tsx",
     "src/hooks/useCustomTheme.js",
-    "src/utils/SnackbarProvider.js"
+    "src/utils/SnackbarProvider.js",
+    "src/screens/settings/MyProfileScreen.js",
+    "src/screens/chatTwo/ChatListScreen.js",
+    "src/screens/chatTwo/ChatScreen.js",
+    "src/utils/MessageTypeHandler.js",
+    "src/screens/chatTwo/components/FlatListComponent.js",
+    "src/hooks/useIsRTL.js",
+    "src/screens/contacts/AddContactScreen.js",
+    "src/screens/contacts/ContactScreen.js",
+    "src/screens/contacts/components/SectionListComponent.js",
+    "src/screens/chatTwo/components/ProfileView.js",
+    "src/screens/chatTwo/components/MessagesList.js",
+    "src/hooks/useImage.js",
+    "src/screens/chatTwo/components/ReactionContainer.js"
   ],
   "exclude": ["**/node_modules", "**/Pods"]
 }

@@ -31,7 +31,8 @@ axiosInstance.interceptors.request.use(
       });
     }
 
-    const token = storage.getItem(Token_KEY);
+    const token = await storage.getItem(Token_KEY);
+    console.log(token, 'sdhbsdvbhv');
     console.log('🔑 Token:', token ? 'Available' : 'Not Found');
 
     if (token) {

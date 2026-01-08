@@ -4,7 +4,7 @@ import React, {
   useImperativeHandle,
   forwardRef,
   ReactNode,
-} from "react";
+} from 'react';
 import {
   Animated,
   Dimensions,
@@ -12,9 +12,9 @@ import {
   StyleSheet,
   View,
   TouchableWithoutFeedback,
-} from "react-native";
+} from 'react-native';
 
-const { height: SCREEN_HEIGHT } = Dimensions.get("window");
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 export type SmoothSheetRef = {
   close: () => void;
@@ -41,9 +41,9 @@ const SmoothSheet = forwardRef<SmoothSheetRef, Props>(
       borderTopLeftRadius = 20,
       borderTopRightRadius = 20,
       paddingHorizontal = 15,
-      backgroundColor = "#FFFFFF",
+      backgroundColor = '#FFFFFF',
     },
-    ref
+    ref,
   ) => {
     const translateY = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
     const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -69,7 +69,7 @@ const SmoothSheet = forwardRef<SmoothSheetRef, Props>(
             openSheet();
           }
         },
-      })
+      }),
     ).current;
 
     const openSheet = () => {
@@ -157,29 +157,29 @@ const SmoothSheet = forwardRef<SmoothSheetRef, Props>(
         </Animated.View>
       </View>
     );
-  }
+  },
 );
 
-SmoothSheet.displayName = "SmoothSheet";
+SmoothSheet.displayName = 'SmoothSheet';
 
 const styles = StyleSheet.create({
   sheet: {
-    position: "absolute",
+    position: 'absolute',
     bottom: 0,
     height: SCREEN_HEIGHT,
-    width: "100%",
-    backgroundColor: "#fff",
+    width: '100%',
+    backgroundColor: '#fff',
     paddingTop: 10,
     elevation: 10,
   },
   backdrop: {
-    backgroundColor: "black",
+    backgroundColor: 'black',
   },
   handle: {
     width: 50,
     height: 6,
-    backgroundColor: "#ccc",
-    alignSelf: "center",
+    backgroundColor: '#ccc',
+    alignSelf: 'center',
     borderRadius: 10,
     marginBottom: 10,
   },

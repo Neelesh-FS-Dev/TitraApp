@@ -50,11 +50,11 @@ const MainButton: React.FC<ButtonProps> = ({
             color:
               type === 'filled'
                 ? theme == 'light'
-                  ? colors.White
+                  ? colors.Black
                   : colors.Black
                 : theme == 'dark'
                 ? colors.Black
-                : colors.White,
+                : colors.Black,
           },
           textStyle,
         ])}

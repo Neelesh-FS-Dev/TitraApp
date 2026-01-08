@@ -15,20 +15,20 @@ import BottomTabNavigator from './BottomTabNavigator';
 // Modal Screens (outside tabs)
 import AddContactScreen from '../screens/contacts/AddContactScreen';
 import ChatScreen from '../screens/chat/ChatScreen';
-import IncomingCallScreen from '../screens/call/IncomingCallScreen';
 import AudioCallScreen from '../screens/call/AudioCallScreen';
 import VideoCallScreen from '../screens/call/VideoCallScreen';
 import CallInitiateScreen from '../screens/call/CallInitiateScreen';
+import { useAppSelector } from '../redux/store/hooks';
 
 const Stack = createStackNavigator();
 
 const AppNavigator = () => {
-  const { user, isLoading } = useAuth();
-  const { isCallScreenVisible, activeCall } = useCall();
+  const { user } = useAppSelector(state => state.auth);
 
-  if (isLoading) {
-    return null;
-  }
+  const { isCallScreenVisible, activeCall } = useCall();
+  // if (isLoading) {
+  //   return null;
+  // }
 
   return (
     <>
@@ -45,7 +45,7 @@ const AppNavigator = () => {
           <>
             <Stack.Screen name="MainTabs" component={BottomTabNavigator} />
             {/* Modal Screens */}
-            <Stack.Screen
+            {/* <Stack.Screen
               name="AddContact"
               component={AddContactScreen}
               options={{
@@ -62,7 +62,8 @@ const AppNavigator = () => {
                 title: 'Edit Contact',
                 presentation: 'modal',
               }}
-            />
+            /> */}
+
             <Stack.Screen
               name="Chat"
               component={ChatScreen}

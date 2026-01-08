@@ -1,205 +1,353 @@
-// src/screens/contacts/AddContactScreen.js
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View,
-  StyleSheet,
   TextInput,
+  StatusBar,
   TouchableOpacity,
-  Text,
-  Alert,
   KeyboardAvoidingView,
   Platform,
+  StyleSheet,
   ScrollView,
-  ActivityIndicator,
+  Keyboard,
+  Image,
 } from 'react-native';
-import { useAuth } from '../../context/AuthContext';
-import { useNavigation, useRoute } from '@react-navigation/native';
-import Icon from 'react-native-vector-icons/MaterialIcons';
-import ContactsService from '../../services/contacts';
+import { useNavigation } from '@react-navigation/native';
+import { useAppDispatch, useAppSelector } from '../../redux/store/hooks';
+import useCustomTheme from '../../hooks/useCustomTheme';
+import { useSnackbar } from '../../utils/SnackbarProvider';
+import { getAllContacts, getDB, insertContact } from '../../database/db';
+import { setContacts } from '../../redux/slices/contactSlice';
+import { saveUsersData } from '../../redux/slices/authSlice';
+import { API } from '../../services/Api';
+import helper from '../../utils/helpers';
+import { Contact_KEY, storage } from '../../utils/storage';
+import { images } from '../../assets/images/index';
+import { Button, MaskInputText, Text } from '../../components';
+import { strings } from '../../constants';
+import { FONTS } from '../../theme/GlobalStyle';
 
-const AddContactScreen = () => {
-  const [name, setName] = useState('');
-  const [contactId, setContactId] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
+// Constants
+const PHONE_MASK = [
+  '+',
+  '0',
+  ' ',
+  /\d/,
+  /\d/,
+  /\d/,
+  ' ',
+  /\d/,
+  /\d/,
+  /\d/,
+  ' ',
+  /\d/,
+  /\d/,
+  /\d/,
+  /\d/,
+];
 
-  const { user } = useAuth();
+const PHONE_REGEX = /^(\+0\s\d{3}\s\d{3}\s\d{4})$/;
+const NAME_REGEX = /^[A-Za-z]/;
+
+const AddContact = () => {
+  const dispatch = useAppDispatch();
+  const { colors } = useCustomTheme();
   const navigation = useNavigation();
-  const route = useRoute();
+  const { show } = useSnackbar();
+  const { theme } = useAppSelector(state => state.theme);
 
+  const [state, setState] = useState({
+    firstName: '',
+    lastName: '',
+    phone: '+0 ',
+  });
+
+  const refs = {
+    firstName: useRef(null),
+    lastName: useRef(null),
+    phone: useRef(null),
+  };
+
+  // Memoized fetch function
+  const fetchUsersData = useCallback(async () => {
+    try {
+      const db = getDB();
+      const fetchedContacts = await getAllContacts(db);
+      dispatch(setContacts(fetchedContacts));
+
+      const { data } = await API.getContactsData();
+      dispatch(saveUsersData(data));
+    } catch (error) {
+      console.error('Error fetching users data:', error);
+    }
+  }, [dispatch]);
+
+  // Navigation blur effect
   useEffect(() => {
-    if (route.params?.contactId && route.params?.contactName) {
-      setName(route.params.contactName);
-      setContactId(route.params.contactId);
-      setIsEditing(true);
-    }
-  }, [route.params]);
+    const unsubscribe = navigation.addListener('blur', fetchUsersData);
+    return unsubscribe;
+  }, [navigation, fetchUsersData]);
 
-  const validateInputs = () => {
-    if (!name.trim()) {
-      Alert.alert('Error', 'Please enter contact name');
+  const handleSelectionChange = useCallback(e => {
+    const { start, end } = e.nativeEvent.selection;
+    if (start < 3 || end < 3) {
+      refs.phone.current?.setNativeProps({
+        selection: { start: 3, end: 3 },
+      });
+    }
+  }, []);
+
+  const handleInputChange = useCallback((field, value) => {
+    // Validate first character for name fields
+    if (field !== 'phone' && value.length === 1 && !NAME_REGEX.test(value)) {
+      return;
+    }
+
+    // Validate phone prefix
+    if (field === 'phone' && !value.startsWith('+0 ')) {
+      return;
+    }
+
+    setState(prev => ({ ...prev, [field]: value }));
+  }, []);
+
+  const validateForm = useCallback(() => {
+    const { firstName, lastName, phone } = state;
+
+    if (helper.isEmptyString(firstName)) {
+      show('First Name is required');
+      refs.firstName.current?.focus();
       return false;
     }
 
-    if (!contactId.trim()) {
-      Alert.alert('Error', 'Please enter User ID');
+    if (helper.isEmptyString(lastName)) {
+      show('Last Name is required');
+      refs.lastName.current?.focus();
       return false;
     }
 
-    const userIdRegex = /^\+0\d{10}$/;
-    if (!userIdRegex.test(contactId)) {
-      Alert.alert('Error', 'Invalid User ID format. Format: +0XXXXXXXXXX');
-      return false;
-    }
-
-    if (contactId === user?.userId) {
-      Alert.alert('Error', 'You cannot add yourself as a contact');
+    if (!PHONE_REGEX.test(phone)) {
+      show('Please enter a valid phone number');
+      refs.phone.current?.focus();
       return false;
     }
 
     return true;
-  };
+  }, [state, show]);
 
-  const handleSave = async () => {
-    console.log('Saving contact...', { name, contactId, user: user?.userId });
+  const handleAddContact = useCallback(async () => {
+    Keyboard.dismiss();
 
-    if (!validateInputs()) return;
+    if (!validateForm()) return;
 
-    setIsLoading(true);
+    const { firstName, lastName, phone } = state;
+
     try {
-      if (isEditing) {
-        console.log('Updating contact...');
-        await ContactsService.updateContact(user.userId, contactId, name);
-        console.log('Contact updated successfully');
-        navigation.goBack();
-      } else {
-        console.log('Adding contact...');
-        const result = await ContactsService.addContact(
-          user.userId,
-          contactId,
-          name,
-        );
-        console.log('Contact add result:', result);
-        navigation.goBack();
-      }
+      const db = getDB();
+      const newContact = {
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        phoneNumber: phone,
+      };
+
+      // Update storage
+      const contactData = await storage.getItem(Contact_KEY);
+      const existingContacts = contactData ? JSON.parse(contactData) : [];
+      const updatedContacts = [...existingContacts, newContact];
+
+      await storage.setItem(Contact_KEY, JSON.stringify(updatedContacts));
+      await insertContact(db, newContact);
+
+      show('Contact saved successfully!');
+      navigation.goBack();
     } catch (error) {
       console.error('Error saving contact:', error);
-      Alert.alert('Error', error.message || 'Failed to save contact');
-    } finally {
-      setIsLoading(false);
+
+      if (error.code === 6) {
+        show('Contact already exists');
+      } else {
+        show('Failed to save contact');
+      }
     }
+  }, [state, navigation, show]);
+
+  // Helper to get cursor color based on field value and theme
+  const getCursorColor = useCallback(
+    fieldValue => {
+      if (fieldValue === '') {
+        return colors.Placeholder;
+      }
+      return theme === 'light' ? colors.Black : colors.White;
+    },
+    [theme, colors],
+  );
+
+  // Submit editing handlers
+  const submitHandlers = {
+    firstName: () => refs.lastName.current?.focus(),
+    lastName: () => refs.phone.current?.focus(),
+    phone: handleAddContact,
   };
 
+  const handleBackPress = useCallback(() => {
+    navigation.goBack();
+  }, [navigation]);
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-      <ScrollView contentContainerStyle={styles.scrollContainer}>
-        <View style={styles.formContainer}>
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>Contact Name</Text>
+    <View style={[styles.container, { backgroundColor: colors.Primary }]}>
+      <StatusBar
+        translucent
+        backgroundColor="transparent"
+        barStyle="light-content"
+      />
+
+      {/* Header */}
+      <View style={styles.topView}>
+        <TouchableOpacity
+          hitSlop={styles.hitSlop}
+          style={styles.backButton}
+          onPress={handleBackPress}
+        >
+          <Image source={images.Back} style={{ width: 20, height: 20 }} />
+        </TouchableOpacity>
+
+        <Text
+          text={strings.New_Contact}
+          textStyle={[
+            FONTS.h22,
+            styles.headerText,
+            { color: theme === 'light' ? colors.White : colors.Black },
+          ]}
+        />
+      </View>
+
+      {/* Form */}
+      <View style={[styles.formContainer, { backgroundColor: colors.White }]}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* First Name Input */}
             <TextInput
+              ref={refs.firstName}
+              value={state.firstName}
+              placeholder="First Name"
+              placeholderTextColor={colors.placeholderA}
+              cursorColor={getCursorColor(state.firstName)}
+              selectionColor={getCursorColor(state.firstName)}
+              onChangeText={value => handleInputChange('firstName', value)}
+              onSubmitEditing={submitHandlers.firstName}
               style={styles.input}
-              placeholder="Enter contact name"
-              value={name}
-              onChangeText={setName}
-              editable={!isLoading}
+              returnKeyType="next"
+              autoCapitalize="words"
               maxLength={50}
             />
-          </View>
 
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>User ID</Text>
+            {/* Last Name Input */}
             <TextInput
-              style={[styles.input, isEditing && styles.disabledInput]}
-              placeholder="+0XXXXXXXXXX"
-              value={contactId}
-              onChangeText={setContactId}
-              editable={!isEditing && !isLoading}
-              keyboardType="phone-pad"
-              maxLength={12}
-              autoCapitalize="none"
+              ref={refs.lastName}
+              value={state.lastName}
+              placeholder="Last Name"
+              placeholderTextColor={colors.placeholderA}
+              cursorColor={getCursorColor(state.lastName)}
+              selectionColor={getCursorColor(state.lastName)}
+              onChangeText={value => handleInputChange('lastName', value)}
+              onSubmitEditing={submitHandlers.lastName}
+              style={styles.input}
+              returnKeyType="next"
+              autoCapitalize="words"
+              maxLength={50}
             />
-            {isEditing && (
-              <Text style={styles.hint}>User ID cannot be changed</Text>
-            )}
-          </View>
 
-          <TouchableOpacity
-            style={[styles.saveButton, isLoading && styles.buttonDisabled]}
-            onPress={handleSave}
-            disabled={isLoading}
-          >
-            {isLoading ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.saveButtonText}>
-                {isEditing ? 'Update Contact' : 'Add Contact'}
-              </Text>
-            )}
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+            {/* Phone Input */}
+            <MaskInputText
+              ref={refs.phone}
+              style={styles.input}
+              placeholder="Titra number"
+              placeholderTextColor={colors.placeholderA}
+              cursorColor={getCursorColor(state.phone)}
+              selectionColor={getCursorColor(state.phone)}
+              value={state.phone}
+              mask={PHONE_MASK}
+              onChangeText={masked => handleInputChange('phone', masked)}
+              onSelectionChange={handleSelectionChange}
+              keyboardType="phone-pad"
+              onSubmitEditing={submitHandlers.phone}
+              returnKeyType="done"
+              maxLength={16}
+            />
+
+            {/* Save Button */}
+            <View style={styles.buttonContainer}>
+              <Button
+                isDisabled={false}
+                text={strings.Save}
+                onPress={handleAddContact}
+              />
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
+    </View>
   );
 };
+
+export default AddContact;
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
   },
-  scrollContainer: {
-    flexGrow: 1,
+  topView: {
+    height: 125,
+    borderBottomLeftRadius: 15,
+    borderBottomRightRadius: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 40,
+  },
+  backButton: {
+    padding: 8,
+  },
+  hitSlop: {
+    top: 20,
+    bottom: 20,
+    left: 20,
+    right: 20,
+  },
+  headerText: {
+    marginLeft: 5,
   },
   formContainer: {
-    padding: 24,
+    flex: 1,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingTop: 30,
+    paddingHorizontal: 20,
+    paddingBottom: 30,
+    marginTop: 10,
   },
-  inputContainer: {
-    marginBottom: 24,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#495057',
-    marginBottom: 8,
+  scrollContent: {
+    flexGrow: 1,
   },
   input: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#DEE2E6',
-    borderRadius: 12,
+    height: 52,
+    backgroundColor: '#F0F1F5',
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 16,
-    color: '#212529',
-  },
-  disabledInput: {
-    backgroundColor: '#F1F3F5',
-    color: '#6C757D',
-  },
-  hint: {
-    fontSize: 14,
-    color: '#6C757D',
-    marginTop: 4,
-    marginLeft: 4,
-  },
-  saveButton: {
-    backgroundColor: '#007AFF',
     borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
+    color: 'black',
+    marginBottom: 20,
+    fontSize: 16,
   },
-  buttonDisabled: {
-    backgroundColor: '#6C757D',
+  buttonContainer: {
+    marginTop: 10,
   },
-  saveButtonText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '600',
+  flex: {
+    flex: 1,
   },
 });
-
-export default AddContactScreen;

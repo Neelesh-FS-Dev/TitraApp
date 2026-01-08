@@ -1,4 +1,4 @@
-// App.js (Complete & Fixed)
+// App.js (Complete + Redux Persist)
 import 'react-native-get-random-values';
 
 import React, { useEffect, useState } from 'react';
@@ -9,7 +9,8 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 // Redux
 import { Provider } from 'react-redux';
-import { store } from './src/redux/store/store';
+import { PersistGate } from 'redux-persist/integration/react';
+import { store, persistor } from './src/redux/store/store';
 
 // Context Providers
 import { AuthProvider } from './src/context/AuthContext';
@@ -19,8 +20,10 @@ import { CallProvider } from './src/context/CallContext';
 // Navigation
 import AppNavigator from './src/navigation/AppNavigator';
 
+// Database
+import * as Database from './src/database/db'; // Updated import
+
 // Services
-import Database from './src/database/db';
 import NetworkService from './src/services/network';
 import AppStateManager from './src/services/appStateManager';
 
@@ -28,6 +31,9 @@ import AppStateManager from './src/services/appStateManager';
 import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
 import { SnackbarProvider } from './src/utils/SnackbarProvider';
 import { ColorSchemeProvider } from './src/hooks/useColorScheme';
+import LoadingScreen from './src/components/LoadingScreen';
+
+// Components
 
 // Ignore specific warnings
 LogBox.ignoreLogs([
@@ -37,25 +43,50 @@ LogBox.ignoreLogs([
 
 const App = () => {
   const [isInitialized, setIsInitialized] = useState(false);
+  const [initializationError, setInitializationError] = useState(null);
 
   useEffect(() => {
+    initializeApp();
+
+    return () => {
+      cleanupApp();
+    };
+  }, []);
+
+  const initializeApp = async () => {
     try {
       console.log('🚀 Initializing App...');
 
       /* =======================
          DATABASE (Nitro SQLite)
       ======================= */
-      Database.open();
-      console.log('✅ Database opened');
+      console.log('📦 Initializing database...');
+      const db = await Database.initDB();
+      console.log('✅ Database initialized');
 
-      // Optional: quick sanity check
-      const res = Database.execute(
-        `SELECT name FROM sqlite_master WHERE type='table'`,
-      );
-      console.log(
-        '📦 Tables:',
-        res.rows.map(t => t.name),
-      );
+      // Create tables if they don't exist
+      await Database.createTables(db);
+      console.log('✅ Database tables verified/created');
+
+      // Create indexes for better performance
+      await Database.createIndexes(db);
+      console.log('✅ Database indexes created');
+
+      // Verify database connection
+      try {
+        const tables = await db.execute(
+          `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
+        );
+        console.log(
+          '📦 Database tables:',
+          tables.rows._array.map(t => t.name),
+        );
+      } catch (dbError) {
+        console.log(
+          '⚠️ Could not list tables (expected on first run):',
+          dbError,
+        );
+      }
 
       /* =======================
          NETWORK MONITOR
@@ -73,21 +104,23 @@ const App = () => {
       console.log('🎉 App initialization complete');
     } catch (error) {
       console.error('❌ App initialization failed:', error);
+      setInitializationError(error.message || 'Failed to initialize app');
+
+      // Even if initialization fails partially, try to let the app run
+      setTimeout(() => {
+        setIsInitialized(true);
+      }, 2000);
     }
+  };
 
-    return () => {
-      // Cleanup (optional but safe)
-      console.log('🧹 Cleaning up services...');
-      NetworkService.cleanup();
-      AppStateManager.cleanup();
-      // Database.close(); // Optional for Nitro SQLite
-    };
-  }, []);
+  const cleanupApp = () => {
+    console.log('🧹 Cleaning up services...');
+    NetworkService.cleanup();
+    AppStateManager.cleanup();
 
-  // Optional splash handling
-  // if (!isInitialized) {
-  //   return null;
-  // }
+    // Optionally close database on app close
+    // Database.closeDB().catch(console.error);
+  };
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -99,20 +132,28 @@ const App = () => {
         />
 
         <Provider store={store}>
-          <AuthProvider>
-            <SocketProvider>
-              <CallProvider>
-                <NavigationContainer>
-                  <ColorSchemeProvider>
-                    <SnackbarProvider>
-                      <AppNavigator />
-                      <IncomingCallOverlay />
-                    </SnackbarProvider>
-                  </ColorSchemeProvider>
-                </NavigationContainer>
-              </CallProvider>
-            </SocketProvider>
-          </AuthProvider>
+          <PersistGate
+            loading={<LoadingScreen message="Loading app state..." />}
+            persistor={persistor}
+            onBeforeLift={() =>
+              console.log('🔄 Redux Persist loading complete')
+            }
+          >
+            <AuthProvider>
+              <SocketProvider>
+                <CallProvider>
+                  <NavigationContainer>
+                    <ColorSchemeProvider>
+                      <SnackbarProvider>
+                        <AppNavigator />
+                        <IncomingCallOverlay />
+                      </SnackbarProvider>
+                    </ColorSchemeProvider>
+                  </NavigationContainer>
+                </CallProvider>
+              </SocketProvider>
+            </AuthProvider>
+          </PersistGate>
         </Provider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
