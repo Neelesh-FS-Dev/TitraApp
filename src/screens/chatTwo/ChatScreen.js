@@ -10,20 +10,40 @@ import {
   Alert,
   Keyboard,
 } from 'react-native';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useRef,
+} from 'react';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
+import { BlurView } from '@react-native-community/blur';
+import { useNavigation } from '@react-navigation/native';
+import NetInfo from '@react-native-community/netinfo';
+import { pick, types } from '@react-native-documents/picker';
+
 import CustomChatFooter from './components/CustomChatFooter';
 import MessageList from './components/MessagesList';
-import { BlurView } from '@react-native-community/blur';
-
 import ProfileView from './components/ProfileView';
 import OperationView from './components/OperationView';
-import NetInfo from '@react-native-community/netinfo';
-import { useNavigation } from '@react-navigation/native';
+import { FilePreviewModal, LoadingPage } from '../../components';
+import { DeleteMessagesModal, DocumentViewer } from '../../components/sheets';
+import { PreviewModal } from '../../components/sheets/PreviewModal';
+
 import { useAppDispatch, useAppSelector } from '../../redux/store/hooks';
+import { setCredentials } from '../../redux/slices/authSlice';
 import useCustomTheme from '../../hooks/useCustomTheme';
 import { useImage } from '../../hooks/useImage';
+import { useFile } from '../../hooks/useFile';
+
 import socketServices from '../../services/socketService';
+import { API } from '../../services/Api';
+import { storage, User_KEY } from '../../utils/storage';
+import { requestPermissionAndGetToken } from '../../fcm/Notifications';
+import helper from '../../utils/helpers';
+import { strings } from '../../constants';
+
 import {
   getDB,
   readMessages,
@@ -37,26 +57,30 @@ import {
   updateMessageReaction,
   updateVideoMessage,
 } from '../../database/db';
-import helper from '../../utils/helpers';
-import { requestPermissionAndGetToken } from '../../fcm/Notifications';
-import { API } from '../../services/Api';
-import { storage, User_KEY } from '../../utils/storage';
-import { setCredentials } from '../../redux/slices/authSlice';
-import { pick, types } from '@react-native-documents/picker';
-import { strings } from '../../constants';
-import { FilePreviewModal, LoadingPage } from '../../components';
-import { DeleteMessagesModal, DocumentViewer } from '../../components/sheets';
-import { PreviewModal } from '../../components/sheets/PreviewModal';
-import { useFile } from '../../hooks/useFile';
+
+const MSG_STATUS = ['pending', 'sent', 'delivered', 'seen'];
+const DOC_TYPES = [
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+];
 
 const ChatScreen = () => {
-  // All hooks must be called unconditionally at the top
   const route = useRoute();
   const { colors } = useCustomTheme();
   const dispatch = useAppDispatch();
   const navigation = useNavigation();
   const { user } = useAppSelector(state => state.auth);
 
+  const chatData = route.params?.chatData;
+  const appStateRef = useRef(AppState.currentState);
+  const joinedRoomRef = useRef(false);
+
+  // State
   const [isOnline, setIsOnline] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
@@ -75,7 +99,6 @@ const ChatScreen = () => {
     pickImageData,
     setSelectedData,
   } = useImage();
-
   const {
     selectedFiles,
     pickDocuments,
@@ -83,65 +106,54 @@ const ChatScreen = () => {
     removeFileAtIndex,
   } = useFile();
 
-  // Get chatData from route params
-  const chatData = route.params?.chatData;
+  const isBlocked = useMemo(
+    () =>
+      user?.blockedUsers?.some(b => b.user === chatData?.friend_id) ?? false,
+    [user?.blockedUsers, chatData?.friend_id],
+  );
 
-  // Check if chatData exists
-  const isBlocked = useMemo(() => {
-    if (!user || !chatData) return false;
-    return user?.blockedUsers?.some(
-      blocked => blocked.user === chatData?.friend_id,
-    );
-  }, [user, chatData]);
+  const roomId = useMemo(
+    () => (chatData ? `${chatData.my_Id}_${chatData.friend_id}` : null),
+    [chatData],
+  );
 
-  // Socket event handlers - moved inside component but using useCallback for optimization
+  // ============= SOCKET HANDLERS =============
   const handleReceiveMessage = useCallback(
     msg => {
       if (!chatData) return;
 
       const db = getDB();
-      const roomId = `${msg.receiverId}_${msg.senderId}`;
-      const messageToSave = { ...msg, roomId };
+      const msgRoomId = `${msg.receiverId}_${msg.senderId}`;
+      const messageToSave = { ...msg, roomId: msgRoomId };
+      const isCurrentRoom = msgRoomId === roomId;
+      const status =
+        isCurrentRoom && appStateRef.current === 'active'
+          ? 'seen'
+          : 'delivered';
 
-      if (roomId == chatData.my_Id + '_' + chatData.friend_id) {
-        const currentAppState = AppState.currentState;
-        const status = currentAppState === 'active' ? 'seen' : 'delivered';
+      socketServices.emit('messageStatusUpdate', {
+        messageId: msg._id,
+        receiverId: msg.receiverId,
+        status,
+        senderId: msg.senderId,
+      });
 
-        socketServices.emit('messageStatusUpdate', {
-          messageId: msg?._id,
-          receiverId: msg?.receiverId,
-          status: status,
-          senderId: msg?.senderId,
-        });
-
+      if (isCurrentRoom) {
         setAllMessages(prev => [messageToSave, ...prev]);
-        updateMessage(db, { _id: msg?._id, msgStatus: 'seen' });
-      } else {
-        socketServices.emit('messageStatusUpdate', {
-          messageId: msg?._id,
-          receiverId: msg?.receiverId,
-          status: 'delivered',
-          senderId: msg?.senderId,
-        });
-        updateMessage(db, { _id: msg?._id, msgStatus: 'delivered' });
       }
+
+      updateMessage(db, { _id: msg._id, msgStatus: status });
     },
-    [chatData],
+    [chatData, roomId],
   );
 
   const handleUpdateMessageStatus = useCallback(({ messageId, status }) => {
-    const statusArr = ['pending', 'sent', 'delivered', 'seen'];
-
     setAllMessages(prev =>
       prev.map(msg => {
-        if (msg._id === messageId) {
-          const existingIndex = statusArr.indexOf(msg.msgStatus);
-          const newIndex = statusArr.indexOf(status);
-          if (newIndex > existingIndex) {
-            return { ...msg, msgStatus: status };
-          }
-        }
-        return msg;
+        if (msg._id !== messageId) return msg;
+        const currentIdx = MSG_STATUS.indexOf(msg.msgStatus);
+        const newIdx = MSG_STATUS.indexOf(status);
+        return newIdx > currentIdx ? { ...msg, msgStatus: status } : msg;
       }),
     );
 
@@ -153,102 +165,70 @@ const ChatScreen = () => {
     ({ messageIds, senderId, receiverId }) => {
       if (!chatData) return;
 
-      const roomId = `${receiverId}_${senderId}`;
+      const msgRoomId = `${receiverId}_${senderId}`;
+      if (msgRoomId !== roomId) return;
 
-      if (roomId == chatData.my_Id + '_' + chatData.friend_id) {
-        setAllMessages(prevMessages => {
-          if (prevMessages.length === 1) return [];
-
-          const updated = prevMessages
-            .map(msg => {
-              const selected = messageIds.find(sel => sel === msg._id);
-              if (!selected) return msg;
-
-              if (msg.isDeleted) return null;
-
-              return {
-                ...msg,
-                isDeleted: true,
-                deletedAt: String(new Date()),
-              };
-            })
-            .filter(msg => msg !== null);
-
-          return updated;
-        });
-      }
+      setAllMessages(prev => {
+        if (prev.length === 1) return [];
+        return prev
+          .map(msg => {
+            if (!messageIds.includes(msg._id) || msg.isDeleted) return msg;
+            return { ...msg, isDeleted: true, deletedAt: String(new Date()) };
+          })
+          .filter(Boolean);
+      });
 
       helper.deleteMessage(messageIds);
     },
-    [chatData],
+    [chatData, roomId],
   );
 
   const handleUpdateAllMessageStatus = useCallback(
     ({ senderId, receiverId, status }) => {
-      if (!chatData) return;
+      if (!chatData || `${receiverId}_${senderId}` !== roomId) return;
 
-      if (
-        chatData.my_Id + '_' + chatData.friend_id ==
-        receiverId + '_' + senderId
-      ) {
-        setAllMessages(prev =>
-          prev.map(msg => ({ ...msg, msgStatus: status })),
-        );
-      }
+      setAllMessages(prev => prev.map(msg => ({ ...msg, msgStatus: status })));
 
       const db = getDB();
       updateAllMessagesStatus(db, {
-        roomId: receiverId + '_' + senderId,
+        roomId,
         receiverId: senderId,
         msgStatus: status,
       });
     },
-    [chatData],
+    [chatData, roomId],
   );
 
   const handleUpdateMessageReaction = useCallback(
     ({ senderId, receiverId, messageId, reaction }) => {
-      if (!chatData) return;
+      if (!chatData || `${receiverId}_${senderId}` !== roomId) return;
 
-      if (
-        chatData.my_Id + '_' + chatData.friend_id ==
-        receiverId + '_' + senderId
-      ) {
-        setAllMessages(prevMessages =>
-          prevMessages.map(msg =>
-            msg._id === messageId ? { ...msg, reaction } : msg,
-          ),
-        );
-      }
+      setAllMessages(prev =>
+        prev.map(msg => (msg._id === messageId ? { ...msg, reaction } : msg)),
+      );
 
       const db = getDB();
-      updateMessageReaction(db, { _id: messageId, reaction: reaction });
+      updateMessageReaction(db, { _id: messageId, reaction });
     },
-    [chatData],
+    [chatData, roomId],
   );
 
-  // Socket event handlers memoized
+  // ============= SOCKET EVENT SETUP =============
   const socketHandlers = useMemo(
     () => ({
       userOnline: ({ userId }) => {
-        if (chatData?.friend_id === userId && !isBlocked) {
-          setIsOnline(true);
-        }
+        if (chatData?.friend_id === userId && !isBlocked) setIsOnline(true);
       },
       userOffline: ({ userId }) => {
-        if (chatData?.friend_id === userId) {
-          setIsOnline(false);
-        }
+        if (chatData?.friend_id === userId) setIsOnline(false);
       },
-      friendOnline: ({ friendId, isOnline: onlineStatus }) => {
+      friendOnline: ({ friendId, isOnline: status }) => {
         if (chatData?.friend_id === friendId) {
-          setIsOnline(onlineStatus == 0 ? false : isBlocked ? false : true);
+          setIsOnline(status !== 0 && !isBlocked);
         }
       },
       typing: ({ userId, typing }) => {
-        if (chatData?.friend_id === userId) {
-          setIsTyping(typing);
-        }
+        if (chatData?.friend_id === userId) setIsTyping(typing);
       },
       ping: () => socketServices.emit('pong'),
       receiveMessage: handleReceiveMessage,
@@ -260,7 +240,6 @@ const ChatScreen = () => {
     }),
     [
       chatData,
-      user,
       isBlocked,
       handleReceiveMessage,
       handleUpdateMessageStatus,
@@ -270,168 +249,152 @@ const ChatScreen = () => {
     ],
   );
 
-  // Socket connection management
+  useEffect(() => {
+    const events = Object.entries(socketHandlers);
+    events.forEach(([event, handler]) => socketServices.on(event, handler));
+    return () => events.forEach(([event]) => socketServices.off(event));
+  }, [socketHandlers]);
+
+  // ============= ROOM MANAGEMENT =============
+  const joinRoom = useCallback(async () => {
+    if (!chatData || joinedRoomRef.current) return;
+
+    try {
+      const fcmToken = await requestPermissionAndGetToken();
+
+      socketServices.emit('register', {
+        userId: chatData.my_Id,
+        fcmToken,
+        existingUser: user,
+      });
+
+      setTimeout(() => {
+        socketServices.emit('joinRoom', {
+          userA: chatData.my_Id,
+          userB: chatData.friend_id,
+        });
+        joinedRoomRef.current = true;
+      }, 80);
+
+      setTimeout(() => {
+        socketServices.emit('checkOnlineStatusOfFriend', {
+          friendId: chatData.friend_id,
+          myId: chatData.my_Id,
+        });
+      }, 100);
+    } catch (error) {
+      console.error('Join room error:', error);
+    }
+  }, [chatData, user]);
+
+  const leaveRoom = useCallback(() => {
+    if (!chatData || !joinedRoomRef.current) return;
+
+    try {
+      socketServices.emit('leaveRoom', {
+        userA: chatData.my_Id,
+        userB: chatData.friend_id,
+      });
+      joinedRoomRef.current = false;
+      Keyboard.dismiss();
+    } catch (error) {
+      console.error('Leave room error:', error);
+    }
+  }, [chatData]);
+
+  const loadMessages = useCallback(async () => {
+    if (!roomId) return;
+
+    try {
+      const db = getDB();
+      const messages = await readMessages(db, roomId);
+      setAllMessages(messages);
+    } catch (error) {
+      console.error('Load messages error:', error);
+      setAllMessages([]);
+    }
+  }, [roomId]);
+
+  // ============= LIFECYCLE =============
   useFocusEffect(
     useCallback(() => {
-      if (!socketServices.isConnected()) {
-        socketServices.forceReconnect();
-      }
+      if (!socketServices.isConnected()) socketServices.forceReconnect();
     }, []),
   );
 
-  // Reset states
   useFocusEffect(
     useCallback(() => {
       setAllMessages([]);
       setSelectedMessages([]);
-    }, []),
+      loadMessages();
+      joinRoom();
+      return leaveRoom;
+    }, [loadMessages, joinRoom, leaveRoom]),
   );
 
-  // Join/leave chat room
-  useFocusEffect(
-    useCallback(() => {
-      if (!chatData) return;
-
-      const joinRoomForChat = async () => {
-        try {
-          const fcmToken = await requestPermissionAndGetToken();
-          socketServices.emit('register', {
-            userId: chatData?.my_Id,
-            fcmToken,
-            existingUser: user,
-          });
-
-          setTimeout(() => {
-            socketServices.emit('joinRoom', {
-              userA: chatData?.my_Id,
-              userB: chatData?.friend_id,
-            });
-          }, 80);
-
-          setTimeout(() => {
-            socketServices.emit('checkOnlineStatusOfFriend', {
-              friendId: chatData?.friend_id,
-              myId: chatData?.my_Id,
-            });
-          }, 100);
-        } catch (error) {
-          console.error('error while Reading Rooms :', error);
-        }
-      };
-
-      getAllRoomMessages();
-      joinRoomForChat();
-
-      return () => {
-        try {
-          socketServices.emit('leaveRoom', {
-            userA: chatData?.my_Id,
-            userB: chatData?.friend_id,
-          });
-          Keyboard.dismiss();
-        } catch (error) {
-          console.error('error while leaving room:', error);
-        }
-      };
-    }, [chatData, user]),
-  );
-
-  // Network status
-  useEffect(() => {
-    const unsubscribe = NetInfo.addEventListener(async state => {
-      if (!state.isConnected) {
-        setIsOnline(false);
-      }
-    });
-
-    return () => unsubscribe();
-  }, []);
-
-  // Socket event listeners
-  useEffect(() => {
-    const events = [
-      ['userOnline', socketHandlers.userOnline],
-      ['userOffline', socketHandlers.userOffline],
-      ['friendOnline', socketHandlers.friendOnline],
-      ['typing', socketHandlers.typing],
-      ['ping', socketHandlers.ping],
-      ['receiveMessage', socketHandlers.receiveMessage],
-      ['messageStatusUpdated', socketHandlers.messageStatusUpdated],
-      ['deleteMessages', socketHandlers.deleteMessages],
-      ['allMessageSeen', socketHandlers.allMessageSeen],
-      ['updateReaction', socketHandlers.updateReaction],
-      ['receiveCallMessage', socketHandlers.receiveCallMessage],
-    ];
-
-    events.forEach(([event, handler]) => {
-      socketServices.on(event, handler);
-    });
-
-    return () => {
-      events.forEach(([event, handler]) => {
-        socketServices.off(event, handler);
-      });
-    };
-  }, [socketHandlers]);
-
-  // Send all messages as seen
   useFocusEffect(
     useCallback(() => {
       if (!chatData) return;
 
       socketServices.emit('allMessageSeen', {
         senderId: chatData.my_Id,
-        receiverId: chatData?.friend_id,
+        receiverId: chatData.friend_id,
         status: 'seen',
       });
 
       const db = getDB();
       updateAllMessagesStatus(db, {
-        roomId: chatData.my_Id + '_' + chatData.friend_id,
+        roomId,
         receiverId: chatData.my_Id,
         msgStatus: 'seen',
       });
-    }, [chatData]),
+    }, [chatData, roomId]),
   );
 
-  // App state listener
+  useEffect(() => {
+    const unsubscribe = NetInfo.addEventListener(async state => {
+      if (!state.isConnected) setIsOnline(false);
+    });
+    return unsubscribe;
+  }, []);
+
   useEffect(() => {
     if (!chatData || !user) return;
 
-    const appStateListener = AppState.addEventListener(
+    const subscription = AppState.addEventListener(
       'change',
       async nextAppState => {
+        appStateRef.current = nextAppState;
+
         if (nextAppState === 'background') {
-          socketServices.emit('leaveRoom', {
-            userA: chatData?.my_Id,
-            userB: chatData?.friend_id,
-          });
+          leaveRoom();
         } else if (nextAppState === 'active') {
           const fcmToken = await requestPermissionAndGetToken();
+
           socketServices.emit('register', {
-            userId: chatData?.my_Id,
+            userId: chatData.my_Id,
             fcmToken,
             existingUser: user,
           });
 
           setTimeout(() => {
             socketServices.emit('joinRoom', {
-              userA: chatData?.my_Id,
-              userB: chatData?.friend_id,
+              userA: chatData.my_Id,
+              userB: chatData.friend_id,
             });
           }, 150);
 
           setTimeout(() => {
             socketServices.emit('checkOnlineStatusOfFriend', {
-              friendId: chatData?.friend_id,
-              myId: chatData?.my_Id,
+              friendId: chatData.friend_id,
+              myId: chatData.my_Id,
             });
           }, 200);
 
           setTimeout(() => {
             socketServices.emit('allMessageSeen', {
               senderId: chatData.my_Id,
-              receiverId: chatData?.friend_id,
+              receiverId: chatData.friend_id,
               status: 'seen',
             });
           }, 300);
@@ -439,105 +402,10 @@ const ChatScreen = () => {
       },
     );
 
-    return () => appStateListener.remove();
-  }, [chatData, user]);
+    return () => subscription.remove();
+  }, [chatData, user, leaveRoom]);
 
-  // Read all messages for this room
-  const getAllRoomMessages = async () => {
-    if (!chatData) {
-      console.log('No chatData available');
-      return;
-    }
-
-    try {
-      const db = getDB();
-      const roomId = chatData.my_Id + '_' + chatData.friend_id;
-
-      console.log('Fetching messages for room:', roomId);
-      console.log('chatData:', {
-        my_Id: chatData.my_Id,
-        friend_id: chatData.friend_id,
-        roomId: roomId,
-      });
-
-      const messages = await readMessages(db, roomId);
-
-      console.log(`Retrieved ${messages.length} messages from database`);
-      console.log('Sample message:', messages[0]);
-
-      if (messages.length > 0) {
-        setAllMessages(messages);
-      } else {
-        console.log('No messages found in database for this room');
-        setAllMessages([]);
-      }
-    } catch (error) {
-      console.error('Error reading messages from database:', error);
-      console.error('Error stack:', error.stack);
-      setAllMessages([]);
-    }
-  };
-  // Handle chat clear
-  const handleChatClear = async () => {
-    if (!chatData) return;
-
-    Alert.alert(
-      'Confirmation',
-      'Are you sure you want to Delete this chat?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Yes',
-          onPress: () => {
-            helper.clearChat(chatData.my_Id + '_' + chatData.friend_id);
-            setAllMessages([]);
-            setSelectedMessages([]);
-          },
-        },
-      ],
-      { cancelable: false },
-    );
-  };
-
-  // Handle unblock user
-  const handleUnblockUser = async () => {
-    if (!chatData) return;
-
-    try {
-      Alert.alert(
-        'Confirmation',
-        'Are you sure you want to unBlock this user?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Yes',
-            onPress: async () => {
-              setIsLoading(true);
-              const { data } = await API.unblock_User({
-                targetUserId: chatData?.friend_id,
-              });
-
-              storage.setItem(User_KEY, JSON.stringify(data?.user));
-              dispatch(setCredentials(data?.user));
-
-              socketServices.emit('updateRedis', {
-                userId: data?.user?._id,
-                existingUser: data?.user,
-              });
-
-              setIsLoading(false);
-              Alert.alert('Success', 'User unBlocked Successfully!');
-            },
-          },
-        ],
-        { cancelable: false },
-      );
-    } catch (error) {
-      console.log('Error while blocking friend', error);
-    }
-  };
-
-  // Create message object
+  // ============= MESSAGE OPERATIONS =============
   const createMessageObject = useCallback(
     msg => {
       if (!chatData || !user) return null;
@@ -552,34 +420,47 @@ const ChatScreen = () => {
         senderNumber: user?.phoneNumber ?? '',
         senderAvatar: msg.user.avatar,
         receiverId: chatData.friend_id,
-        receiverName:
-          chatData.friend_name == ''
-            ? chatData?.titra_no
-            : chatData.friend_name,
-        receiverAvatar: chatData?.picture,
+        receiverName: chatData.friend_name || chatData.titra_no,
+        receiverAvatar: chatData.picture,
         receiverFCM: '',
-        roomId: chatData.my_Id + '_' + chatData.friend_id,
-        createdAt: String(msg?.createdAt),
+        roomId,
+        createdAt: String(msg.createdAt),
         deletedAt: '',
         isDeleted: false,
         reaction: '',
-        isChild: swipeableMessage != null,
-        replyMessage: swipeableMessage != null ? swipeableMessage?._id : '',
-        fileName: msg?.fileName || '',
-        image: msg?.image || '',
-        video: msg?.video || '',
-        location: msg?.location || '',
-        contact: msg?.contact || '',
-        audio: msg?.audio || '',
-        file: msg?.file || '',
-        total: msg?.total || '',
-        progress: msg?.progress || '',
+        isChild: !!swipeableMessage,
+        replyMessage: swipeableMessage?._id || '',
+        fileName: msg.fileName || '',
+        image: msg.image || '',
+        video: msg.video || '',
+        location: msg.location || '',
+        contact: msg.contact || '',
+        audio: msg.audio || '',
+        file: msg.file || '',
+        total: msg.total || '',
+        progress: msg.progress || '',
       };
     },
-    [chatData, user, swipeableMessage],
+    [chatData, user, roomId, swipeableMessage],
   );
 
-  // Send message
+  const sendSocketMessage = useCallback(
+    async message => {
+      if (socketServices.isConnected()) {
+        socketServices.emit('sendMessage', message);
+      } else {
+        const fcmToken = await requestPermissionAndGetToken();
+        socketServices.emit('register', {
+          userId: user._id,
+          fcmToken,
+          existingUser: user,
+        });
+        socketServices.emit('sendMessage', message);
+      }
+    },
+    [user],
+  );
+
   const handleSendMessage = useCallback(
     async msg => {
       if (!chatData || !user) return;
@@ -588,27 +469,16 @@ const ChatScreen = () => {
       if (!newMessage) return;
 
       setAllMessages(prev => [newMessage, ...prev]);
+
       const db = getDB();
-
-      if (socketServices.isConnected()) {
-        socketServices.emit('sendMessage', newMessage);
-      } else {
-        const fcmToken = await requestPermissionAndGetToken();
-        socketServices.emit('register', {
-          userId: user?._id,
-          fcmToken,
-          existingUser: user,
-        });
-        socketServices.emit('sendMessage', newMessage);
-      }
-
       await saveMessages(db, newMessage);
+      await sendSocketMessage(newMessage);
+
       setSwipeAbleMessage(null);
     },
-    [chatData, user, createMessageObject],
+    [chatData, user, createMessageObject, sendSocketMessage],
   );
 
-  // Send media message
   const handleSendMediaMessage = useCallback(
     async msg => {
       if (!chatData || !user) return;
@@ -617,80 +487,57 @@ const ChatScreen = () => {
       if (!newMessage) return;
 
       newMessage.msgStatus = 'uploading';
-      newMessage.image = msg?.image?.uri || '';
-      newMessage.video = msg?.video?.uri || '';
+      newMessage.image = msg.image?.uri || '';
+      newMessage.video = msg.video?.uri || '';
 
       setAllMessages(prev => [newMessage, ...prev]);
+
       const db = getDB();
       await saveMessages(db, newMessage);
       setSwipeAbleMessage(null);
 
+      const isImage = newMessage.type === 'image';
+      const media = isImage ? msg.image : msg.video;
       const uri =
-        Platform.OS === 'ios'
-          ? newMessage?.type === 'image'
-            ? msg?.image?.uri.replace('file://', '')
-            : msg?.video?.uri.replace('file://', '')
-          : newMessage?.type === 'image'
-          ? msg?.image?.uri
-          : msg?.video?.uri;
-
-      const name =
-        newMessage?.type === 'image'
-          ? msg?.image?.fileName
-          : msg?.video?.fileName;
-      const type =
-        newMessage?.type === 'image' ? msg?.image.type : msg?.video.type;
+        Platform.OS === 'ios' ? media.uri.replace('file://', '') : media.uri;
 
       const uploadResult = await helper.uploadImageOnRNS3(
-        { uri, name, type },
-        total => {
+        { uri, name: media.fileName, type: media.type },
+        total =>
           updateMediaUploadingTotal(db, {
-            _id: String(msg?._id),
+            _id: String(msg._id),
             total: String(total),
-          });
-        },
-        progress => {
+          }),
+        progress =>
           updateMediaUploadingProgress(db, {
-            _id: String(msg?._id),
+            _id: String(msg._id),
             progress: String(progress),
-          });
-        },
+          }),
       );
 
-      if (newMessage?.type === 'image') {
-        const resultUrl = uploadResult.result;
+      const resultUrl = uploadResult.result;
+
+      if (isImage) {
         await updateImageMessage(db, {
-          _id: String(msg?._id),
+          _id: String(msg._id),
           msgStatus: 'pending',
           image: String(resultUrl),
         });
         newMessage.image = resultUrl;
-      } else if (newMessage?.type === 'video') {
-        const resultUrl = uploadResult.result;
+      } else {
         await updateVideoMessage(db, {
-          _id: String(msg?._id),
+          _id: String(msg._id),
           msgStatus: 'pending',
           video: String(resultUrl),
         });
         newMessage.video = resultUrl;
       }
 
-      if (socketServices.isConnected()) {
-        socketServices.emit('sendMessage', newMessage);
-      } else {
-        const fcmToken = await requestPermissionAndGetToken();
-        socketServices.emit('register', {
-          userId: user?._id,
-          fcmToken,
-          existingUser: user,
-        });
-        socketServices.emit('sendMessage', newMessage);
-      }
+      await sendSocketMessage(newMessage);
     },
-    [chatData, user, createMessageObject],
+    [chatData, user, createMessageObject, sendSocketMessage],
   );
 
-  // Send file message
   const handleSendFileMessage = useCallback(
     async msg => {
       if (!chatData || !user) return;
@@ -699,59 +546,102 @@ const ChatScreen = () => {
       if (!newMessage) return;
 
       newMessage.msgStatus = 'uploading';
-      newMessage.file = msg?.file?.uri || '';
+      newMessage.file = msg.file?.uri || '';
 
       setAllMessages(prev => [newMessage, ...prev]);
+
       const db = getDB();
       await saveMessages(db, newMessage);
       setSwipeAbleMessage(null);
 
       const uri =
         Platform.OS === 'ios'
-          ? msg?.file?.uri.replace('file://', '')
-          : msg?.file?.uri;
+          ? msg.file.uri.replace('file://', '')
+          : msg.file.uri;
 
       const uploadResult = await helper.uploadImageOnRNS3(
-        { uri, name: msg?.file?.name, type: msg?.file?.type },
-        total => {
+        { uri, name: msg.file.name, type: msg.file.type },
+        total =>
           updateMediaUploadingTotal(db, {
-            _id: String(msg?._id),
+            _id: String(msg._id),
             total: String(total),
-          });
-        },
-        progress => {
+          }),
+        progress =>
           updateMediaUploadingProgress(db, {
-            _id: String(msg?._id),
+            _id: String(msg._id),
             progress: String(progress),
-          });
-        },
+          }),
       );
 
-      const resultUrl = uploadResult.result;
       await updateFileMessage(db, {
-        _id: String(msg?._id),
+        _id: String(msg._id),
         msgStatus: 'pending',
-        file: String(resultUrl),
+        file: String(uploadResult.result),
       });
 
-      newMessage.file = resultUrl;
-
-      if (socketServices.isConnected()) {
-        socketServices.emit('sendMessage', newMessage);
-      } else {
-        const fcmToken = await requestPermissionAndGetToken();
-        socketServices.emit('register', {
-          userId: user?._id,
-          fcmToken,
-          existingUser: user,
-        });
-        socketServices.emit('sendMessage', newMessage);
-      }
+      newMessage.file = uploadResult.result;
+      await sendSocketMessage(newMessage);
     },
-    [chatData, user, createMessageObject],
+    [chatData, user, createMessageObject, sendSocketMessage],
   );
 
-  // Pick and send audio
+  // ============= UI HANDLERS =============
+  const handleChatClear = useCallback(() => {
+    if (!chatData) return;
+
+    Alert.alert(
+      'Confirmation',
+      'Are you sure you want to Delete this chat?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Yes',
+          onPress: () => {
+            helper.clearChat(roomId);
+            setAllMessages([]);
+            setSelectedMessages([]);
+          },
+        },
+      ],
+      { cancelable: false },
+    );
+  }, [chatData, roomId]);
+
+  const handleUnblockUser = useCallback(async () => {
+    if (!chatData) return;
+
+    Alert.alert(
+      'Confirmation',
+      'Are you sure you want to unBlock this user?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Yes',
+          onPress: async () => {
+            setIsLoading(true);
+            try {
+              const { data } = await API.unblock_User({
+                targetUserId: chatData.friend_id,
+              });
+              storage.setItem(User_KEY, JSON.stringify(data.user));
+              dispatch(setCredentials(data.user));
+              socketServices.emit('updateRedis', {
+                userId: data.user._id,
+                existingUser: data.user,
+              });
+              Alert.alert('Success', 'User unBlocked Successfully!');
+            } catch (error) {
+              console.error('Unblock error:', error);
+            } finally {
+              setIsLoading(false);
+            }
+          },
+        },
+      ],
+      { cancelable: false },
+    );
+  }, [chatData, dispatch]);
+
   const handlePickAndSendAudio = useCallback(async () => {
     if (!chatData || !user) return;
 
@@ -762,7 +652,7 @@ const ChatScreen = () => {
         copyTo: 'cachesDirectory',
       });
 
-      if (result && result.length > 0) {
+      if (result?.length) {
         result.forEach(async audioFile => {
           const msg = {
             _id: helper.generateMessageId(),
@@ -773,9 +663,9 @@ const ChatScreen = () => {
             delivered: false,
             seen: false,
             user: {
-              _id: chatData?.my_Id,
-              name: user ? user?.phoneNumber : '',
-              avatar: user ? user?.profileImage : '',
+              _id: chatData.my_Id,
+              name: user.phoneNumber || '',
+              avatar: user.profileImage || '',
             },
             fileName: audioFile.name || 'audio.mp3',
             location: '',
@@ -796,16 +686,12 @@ const ChatScreen = () => {
         });
       }
     } catch (error) {
-      if (error.code === 'DOCUMENT_PICKER_CANCELED') {
-        return;
+      if (error.code !== 'DOCUMENT_PICKER_CANCELED') {
+        Alert.alert('Error', 'Failed to pick audio files. Please try again.');
       }
-      Alert.alert('Error', 'Failed to pick audio files. Please try again.', [
-        { text: 'OK' },
-      ]);
     }
   }, [chatData, user, handleSendFileMessage]);
 
-  // Send recorded audio
   const handleSendRecordedAudio = useCallback(
     async (audioUri, duration) => {
       if (!chatData || !user) return;
@@ -821,22 +707,17 @@ const ChatScreen = () => {
           delivered: false,
           seen: false,
           user: {
-            _id: chatData?.my_Id,
-            name: user ? user?.phoneNumber : '',
-            avatar: user ? user?.profileImage : '',
+            _id: chatData.my_Id,
+            name: user.phoneNumber || '',
+            avatar: user.profileImage || '',
           },
-          fileName: fileName,
+          fileName,
           location: '',
           contact: '',
           audio: '',
           image: null,
           video: null,
-          file: {
-            uri: audioUri,
-            name: fileName,
-            type: 'audio/m4a',
-            size: 0,
-          },
+          file: { uri: audioUri, name: fileName, type: 'audio/m4a', size: 0 },
           total: '',
           progress: '',
         };
@@ -846,21 +727,18 @@ const ChatScreen = () => {
         Alert.alert(
           'Error',
           'Failed to send audio recording. Please try again.',
-          [{ text: 'OK' }],
         );
       }
     },
     [chatData, user, handleSendFileMessage],
   );
 
-  // Open file
   const handleOpenFile = useCallback(async message => {
     try {
       if (!message.file) {
         Alert.alert('Error', 'File URL not found');
         return;
       }
-
       setViewingFile({
         url: message.file,
         name: message.fileName || 'document',
@@ -871,14 +749,13 @@ const ChatScreen = () => {
     }
   }, []);
 
-  // Handle message press
   const handleMessagePress = useCallback(
     (msg, reaction) => {
       if (!chatData || !user) return;
 
-      if (msg?.type === 'call') {
-        const mess = msg?.text?.split(',');
-        if (mess[1] == 'No answer' && msg?.senderId != user?._id) {
+      if (msg.type === 'call') {
+        const mess = msg.text.split(',');
+        if (mess[1] === 'No answer' && msg.senderId !== user._id) {
           navigation.navigate(strings.ActiveCallScreen, {
             chatData: {
               ...chatData,
@@ -889,24 +766,13 @@ const ChatScreen = () => {
         }
       } else if (msg.type === 'image') {
         alert('Display Large Image');
-      } else if (
-        msg.type === 'application/pdf' ||
-        msg.type === 'application/msword' ||
-        msg.type ===
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-        msg.type === 'application/vnd.ms-excel' ||
-        msg.type ===
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-        msg.type === 'application/vnd.ms-powerpoint' ||
-        msg.type ===
-          'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-      ) {
+      } else if (DOC_TYPES.includes(msg.type)) {
         handleOpenFile(msg);
       }
 
       if (reaction !== undefined) {
-        setAllMessages(prevMessages =>
-          prevMessages.map(item =>
+        setAllMessages(prev =>
+          prev.map(item =>
             item._id === msg._id
               ? { ...item, reaction: String(reaction) }
               : item,
@@ -914,39 +780,34 @@ const ChatScreen = () => {
         );
 
         const db = getDB();
-        updateMessageReaction(db, {
-          _id: msg?._id,
-          reaction: String(reaction),
-        });
+        updateMessageReaction(db, { _id: msg._id, reaction: String(reaction) });
 
-        if (msg?.senderId !== chatData.my_Id) {
+        if (msg.senderId !== chatData.my_Id) {
           socketServices.emit('updateReaction', {
             senderId: chatData.my_Id,
-            receiverId: chatData?.friend_id,
-            messageId: msg?._id,
-            reaction: reaction,
-            senderName: user ? user?.phoneNumber : '',
+            receiverId: chatData.friend_id,
+            messageId: msg._id,
+            reaction,
+            senderName: user.phoneNumber || '',
             message: msg.text,
-            msg: msg,
+            msg,
           });
         }
       }
 
-      setSelectedMessages((prev = []) => {
-        if (prev.length > 0) {
-          return prev.some(item => item._id === msg._id)
-            ? prev.filter(item => item._id !== msg._id)
-            : [msg, ...prev];
-        }
-        return prev;
+      setSelectedMessages(prev => {
+        if (prev.length === 0) return prev;
+        const exists = prev.some(item => item._id === msg._id);
+        return exists
+          ? prev.filter(item => item._id !== msg._id)
+          : [msg, ...prev];
       });
     },
     [chatData, user, navigation, handleOpenFile],
   );
 
-  // Handle send text message
   const handleSendTextMessage = useCallback(() => {
-    if (!chatData || !user || currentMessage.trim() === '') return;
+    if (!chatData || !user || !currentMessage.trim()) return;
 
     const msg = {
       _id: helper.generateMessageId(),
@@ -957,9 +818,9 @@ const ChatScreen = () => {
       delivered: false,
       seen: false,
       user: {
-        _id: chatData?.my_Id,
-        name: user ? user?.phoneNumber : '',
-        avatar: user ? user?.profileImage : '',
+        _id: chatData.my_Id,
+        name: user.phoneNumber || '',
+        avatar: user.profileImage || '',
       },
       fileName: '',
       image: '',
@@ -971,14 +832,42 @@ const ChatScreen = () => {
       total: '',
       progress: '',
     };
+
     setCurrentMessage('');
     handleSendMessage(msg);
   }, [chatData, user, currentMessage, handleSendMessage]);
 
-  // Early return if no chatData
-  if (!chatData) {
-    return null;
-  }
+  const handleDeleteMessages = useCallback(
+    deleteForEveryone => {
+      if (!chatData) return;
+
+      setIsVisibleDeleteModal(false);
+      setAllMessages(prev => {
+        if (prev.length === 1) return [];
+        return prev
+          .map(msg => {
+            const selected = selectedMessages.find(sel => sel._id === msg._id);
+            if (!selected || msg.isDeleted) return msg;
+            return { ...msg, isDeleted: true, deletedAt: String(new Date()) };
+          })
+          .filter(Boolean);
+      });
+
+      if (deleteForEveryone) {
+        socketServices.emit('deleteMessages', {
+          messageIds: selectedMessages.map(msg => msg._id),
+          senderId: chatData.my_Id,
+          receiverId: chatData.friend_id,
+        });
+      }
+
+      helper.deleteMessage(selectedMessages.map(msg => msg._id));
+      setSelectedMessages([]);
+    },
+    [chatData, selectedMessages],
+  );
+
+  if (!chatData) return null;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.White }]}>
@@ -996,11 +885,10 @@ const ChatScreen = () => {
           blurType="light"
         />
         <View style={[StyleSheet.absoluteFill, styles.haderBackground]} />
-
         <View style={styles.headerContent}>
-          {selectedMessages?.length > 0 ? (
+          {selectedMessages.length > 0 ? (
             <OperationView
-              length={selectedMessages?.length}
+              length={selectedMessages.length}
               onBackPress={() => setSelectedMessages([])}
               onDeletePress={() => setIsVisibleDeleteModal(true)}
             />
@@ -1017,21 +905,20 @@ const ChatScreen = () => {
       <KeyboardAvoidingView
         style={styles.fleX}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+        keyboardVerticalOffset={0}
       >
         <View style={styles.bottomView}>
           <MessageList
             chatData={chatData}
             allMessages={allMessages}
             selectedMessages={selectedMessages}
-            onLongPress={newMessage => {
-              setSelectedMessages((prev = []) => {
-                const exists = prev.some(item => item._id === newMessage._id);
-                return exists ? prev : [newMessage, ...prev];
-              });
+            onLongPress={msg => {
+              setSelectedMessages(prev =>
+                prev.some(item => item._id === msg._id) ? prev : [msg, ...prev],
+              );
             }}
             onPress={handleMessagePress}
-            onSwipe={msg => setSwipeAbleMessage(msg)}
+            onSwipe={setSwipeAbleMessage}
           />
 
           {isBlocked ? (
@@ -1083,7 +970,7 @@ const ChatScreen = () => {
 
       {viewingFile && (
         <DocumentViewer
-          visible={true}
+          visible
           fileUrl={viewingFile.url}
           fileName={viewingFile.name}
           fileType={viewingFile.type}
@@ -1100,70 +987,8 @@ const ChatScreen = () => {
           setIsVisibleDeleteModal(false);
           setSelectedMessages([]);
         }}
-        deleteForEveryOne={() => {
-          if (!chatData) return;
-
-          setIsVisibleDeleteModal(false);
-          setAllMessages(prevMessages => {
-            if (prevMessages.length === 1) return [];
-
-            const updated = prevMessages
-              .map(msg => {
-                const selected = selectedMessages.find(
-                  sel => sel._id === msg._id,
-                );
-                if (!selected) return msg;
-
-                if (msg.isDeleted) return null;
-
-                return {
-                  ...msg,
-                  isDeleted: true,
-                  deletedAt: String(new Date()),
-                };
-              })
-              .filter(msg => msg !== null);
-
-            return updated;
-          });
-
-          socketServices.emit('deleteMessages', {
-            messageIds: selectedMessages.map(msg => msg._id),
-            senderId: chatData.my_Id,
-            receiverId: chatData.friend_id,
-          });
-
-          setSelectedMessages([]);
-          helper.deleteMessage(selectedMessages.map(msg => msg._id));
-        }}
-        deleteForMe={() => {
-          setIsVisibleDeleteModal(false);
-          setAllMessages(prevMessages => {
-            if (prevMessages.length === 1) return [];
-
-            const updated = prevMessages
-              .map(msg => {
-                const selected = selectedMessages.find(
-                  sel => sel._id === msg._id,
-                );
-                if (!selected) return msg;
-
-                if (msg.isDeleted) return null;
-
-                return {
-                  ...msg,
-                  isDeleted: true,
-                  deletedAt: String(new Date()),
-                };
-              })
-              .filter(msg => msg !== null);
-
-            return updated;
-          });
-
-          setSelectedMessages([]);
-          helper.deleteMessage(selectedMessages.map(msg => msg._id));
-        }}
+        deleteForEveryOne={() => handleDeleteMessages(true)}
+        deleteForMe={() => handleDeleteMessages(false)}
       />
 
       <PreviewModal
@@ -1174,7 +999,6 @@ const ChatScreen = () => {
         onRemove={removeImage}
         onSend={(media, caption) => {
           if (!chatData || !user) return;
-
           media.forEach(async (item, index) => {
             const msg = {
               _id: helper.generateMessageId(),
@@ -1185,11 +1009,11 @@ const ChatScreen = () => {
               delivered: false,
               seen: false,
               user: {
-                _id: chatData?.my_Id,
-                name: user ? user?.phoneNumber : '',
-                avatar: user ? user?.profileImage : '',
+                _id: chatData.my_Id,
+                name: user.phoneNumber || '',
+                avatar: user.profileImage || '',
               },
-              fileName: item?.fileName,
+              fileName: item.fileName,
               location: '',
               contact: '',
               audio: '',
@@ -1213,20 +1037,19 @@ const ChatScreen = () => {
         onRemove={removeFileAtIndex}
         onSend={(files, caption) => {
           if (!chatData || !user) return;
-
           files.forEach(async (file, index) => {
             const msg = {
               _id: helper.generateMessageId(),
               text: index === 0 ? caption : '',
-              type: file?.type,
+              type: file.type,
               createdAt: new Date(),
               sent: true,
               delivered: false,
               seen: false,
               user: {
-                _id: chatData?.my_Id,
-                name: user ? user?.phoneNumber : '',
-                avatar: user ? user?.profileImage : '',
+                _id: chatData.my_Id,
+                name: user.phoneNumber || '',
+                avatar: user.profileImage || '',
               },
               fileName: file.name,
               location: '',
@@ -1234,7 +1057,7 @@ const ChatScreen = () => {
               audio: '',
               image: null,
               video: null,
-              file: file,
+              file,
               total: '',
               progress: '',
             };

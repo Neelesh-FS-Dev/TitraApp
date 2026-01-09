@@ -1,4 +1,3 @@
-// src/context/CallContext.js
 import React, {
   createContext,
   useState,
@@ -23,126 +22,107 @@ export const CallProvider = ({ children }) => {
   const [activeCall, setActiveCall] = useState(null);
   const [isCallScreenVisible, setIsCallScreenVisible] = useState(false);
 
+  // We use a Ref for activeCall to ensure socket listeners always have the latest state
+  // without needing to re-bind the listener every time a property changes.
+  const activeCallRef = useRef(null);
   const callTimeoutRef = useRef(null);
-
-  /* ================= INCALL MANAGER ================= */
 
   useEffect(() => {
     InCallManagerService.initialize();
-    return () => InCallManagerService.cleanup();
-  }, []);
-
-  /* ================= SOCKET HANDLERS ================= */
-
-  const handleCallOffer = useCallback(async signal => {
-    const { offer, type } = signal.data;
-    const callerId = signal.sender;
-    const callerName = signal.data?.callerName || 'Unknown';
-
-    console.log('📞 Incoming call offer', signal);
-
-    const callData = {
-      callId: signal.id,
-      callerId,
-      callerName,
-      type: type || 'audio',
-      offer,
-      timestamp: signal.timestamp,
-    };
-
-    setIncomingCall(callData);
-    AudioService.playRingtone('incoming');
-
-    if (Platform.OS === 'android') {
-      Vibration.vibrate([1000, 1000], true);
-    }
-
-    callTimeoutRef.current = setTimeout(() => {
-      rejectCall(callData);
-    }, 45000);
-  }, []);
-
-  const handleCallAnswer = useCallback(
-    signal => {
-      const { answer } = signal.data;
-      if (activeCall?.callId === signal.id) {
-        activeCall.onAnswerReceived?.(answer);
-      }
-    },
-    [activeCall],
-  );
-
-  const handleIceCandidate = useCallback(
-    signal => {
-      if (activeCall?.onIceCandidate) {
-        activeCall.onIceCandidate(signal.data);
-      }
-    },
-    [activeCall],
-  );
-
-  const handleCallEnd = useCallback(() => {
-    cleanupCallState();
-    Alert.alert('Call Ended', 'The other party ended the call');
-  }, []);
-
-  const handleCallReject = useCallback(() => {
-    cleanupCallState();
-    Alert.alert('Call Rejected', 'The other party rejected your call');
-  }, []);
-
-  /* ================= REGISTER SOCKET EVENTS ================= */
-
-  useEffect(() => {
-    WSService.on('call_offer', handleCallOffer);
-    WSService.on('call_answer', handleCallAnswer);
-    WSService.on('call_ice_candidate', handleIceCandidate);
-    WSService.on('call_end', handleCallEnd);
-    WSService.on('call_reject', handleCallReject);
-
     return () => {
-      WSService.off('call_offer', handleCallOffer);
-      WSService.off('call_answer', handleCallAnswer);
-      WSService.off('call_ice_candidate', handleIceCandidate);
-      WSService.off('call_end', handleCallEnd);
-      WSService.off('call_reject', handleCallReject);
+      stopRinging();
+      InCallManagerService.cleanup();
     };
-  }, [
-    handleCallOffer,
-    handleCallAnswer,
-    handleIceCandidate,
-    handleCallEnd,
-    handleCallReject,
-  ]);
+  }, []);
 
   /* ================= HELPERS ================= */
 
-  const cleanupCallState = () => {
+  const stopRinging = useCallback(() => {
     AudioService.stopRingtone();
-    AudioService.enableSpeaker(false);
-
-    if (Platform.OS === 'android') {
-      Vibration.cancel();
-    }
-
+    if (Platform.OS === 'android') Vibration.cancel();
     if (callTimeoutRef.current) {
       clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = null;
     }
+  }, []);
 
+  const cleanupCallState = useCallback(() => {
+    stopRinging();
+    AudioService.enableSpeaker(false);
     setIncomingCall(null);
     setActiveCall(null);
+    activeCallRef.current = null;
     setIsCallScreenVisible(false);
-  };
+  }, [stopRinging]);
+
+  /* ================= SOCKET HANDLERS ================= */
+
+  const handleCallOffer = useCallback(
+    signal => {
+      if (activeCallRef.current || incomingCall) {
+        // Logic for "Busy" signal could go here
+        return;
+      }
+
+      const callData = {
+        callId: signal.id,
+        callerId: signal.sender,
+        callerName: signal.data?.callerName || 'Unknown',
+        type: signal.data?.type || 'audio',
+        offer: signal.data?.offer,
+        timestamp: signal.timestamp,
+      };
+
+      setIncomingCall(callData);
+      AudioService.playRingtone('incoming');
+      if (Platform.OS === 'android') Vibration.vibrate([1000, 1000], true);
+
+      callTimeoutRef.current = setTimeout(() => {
+        WSService.emit('call_timeout', {
+          callId: callData.callId,
+          receiverId: callData.callerId,
+        });
+        cleanupCallState();
+      }, 45000);
+    },
+    [incomingCall, cleanupCallState],
+  );
+
+  const handleCallAnswer = useCallback(signal => {
+    if (activeCallRef.current?.callId === signal.id) {
+      activeCallRef.current.onAnswerReceived?.(signal.data.answer);
+    }
+  }, []);
+
+  const handleIceCandidate = useCallback(signal => {
+    if (activeCallRef.current?.callId === signal.id) {
+      activeCallRef.current.onIceCandidate?.(signal.data);
+    }
+  }, []);
+
+  /* ================= REGISTRATION ================= */
+
+  useEffect(() => {
+    const events = {
+      call_offer: handleCallOffer,
+      call_answer: handleCallAnswer,
+      call_ice_candidate: handleIceCandidate,
+      call_end: cleanupCallState,
+      call_reject: () => {
+        cleanupCallState();
+        Alert.alert('Call Rejected', 'The other party rejected the call');
+      },
+    };
+
+    Object.entries(events).forEach(([ev, fn]) => WSService.on(ev, fn));
+    return () => Object.keys(events).forEach(ev => WSService.off(ev));
+  }, [handleCallOffer, handleCallAnswer, handleIceCandidate, cleanupCallState]);
 
   /* ================= ACTIONS ================= */
 
   const startCall = useCallback(async (contact, type = 'audio') => {
-    const permissions = await PermissionsService.requestCallPermissions();
-    if (!permissions.allGranted) {
-      Alert.alert('Permissions Required');
-      return false;
-    }
+    const { allGranted } = await PermissionsService.requestCallPermissions();
+    if (!allGranted) return Alert.alert('Permissions Required');
 
     const callId = generateId();
     const callData = {
@@ -154,9 +134,9 @@ export const CallProvider = ({ children }) => {
       startedAt: Date.now(),
     };
 
+    activeCallRef.current = callData;
     setActiveCall(callData);
     setIsCallScreenVisible(true);
-
     AudioService.playRingtone('outgoing');
 
     WSService.emit('call_offer', {
@@ -164,17 +144,13 @@ export const CallProvider = ({ children }) => {
       receiverId: contact.contactId,
       type,
     });
-
-    return callData;
   }, []);
 
   const acceptCall = useCallback(async () => {
-    if (!incomingCall) return false;
+    if (!incomingCall) return;
 
-    const permissions = await PermissionsService.requestCallPermissions();
-    if (!permissions.allGranted) return false;
-
-    cleanupCallState();
+    const { allGranted } = await PermissionsService.requestCallPermissions();
+    if (!allGranted) return;
 
     const acceptedCall = {
       ...incomingCall,
@@ -183,46 +159,28 @@ export const CallProvider = ({ children }) => {
       startedAt: Date.now(),
     };
 
+    stopRinging();
+    activeCallRef.current = acceptedCall;
     setActiveCall(acceptedCall);
     setIsCallScreenVisible(true);
 
     WSService.emit('call_answer', {
       callId: acceptedCall.callId,
-      answer: acceptedCall.answer,
       receiverId: acceptedCall.callerId,
     });
-
-    return acceptedCall;
-  }, [incomingCall]);
-
-  const rejectCall = useCallback(call => {
-    if (!call) return;
-
-    WSService.emit('call_reject', {
-      callId: call.callId,
-      receiverId: call.callerId,
-    });
-
-    cleanupCallState();
-  }, []);
+  }, [incomingCall, stopRinging]);
 
   const endCall = useCallback(() => {
-    if (activeCall) {
+    if (activeCallRef.current) {
       WSService.emit('call_end', {
-        callId: activeCall.callId,
-        receiverId: activeCall.contact?.contactId || activeCall.callerId,
-        duration: Date.now() - activeCall.startedAt,
+        callId: activeCallRef.current.callId,
+        receiverId:
+          activeCallRef.current.contact?.contactId ||
+          activeCallRef.current.callerId,
       });
     }
-
     cleanupCallState();
-  }, [activeCall]);
-
-  const updateActiveCall = useCallback(updates => {
-    setActiveCall(prev => (prev ? { ...prev, ...updates } : null));
-  }, []);
-
-  /* ================= CONTEXT VALUE ================= */
+  }, [cleanupCallState]);
 
   return (
     <CallContext.Provider
@@ -232,19 +190,14 @@ export const CallProvider = ({ children }) => {
         isCallScreenVisible,
         startCall,
         acceptCall,
-        rejectCall,
         endCall,
-        updateActiveCall,
-        setCallHandlers: handlers =>
-          setActiveCall(prev =>
-            prev
-              ? {
-                  ...prev,
-                  onAnswerReceived: handlers.onAnswerReceived,
-                  onIceCandidate: handlers.onIceCandidate,
-                }
-              : null,
-          ),
+        rejectCall: cleanupCallState,
+        setCallHandlers: handlers => {
+          if (activeCallRef.current) {
+            activeCallRef.current.onAnswerReceived = handlers.onAnswerReceived;
+            activeCallRef.current.onIceCandidate = handlers.onIceCandidate;
+          }
+        },
       }}
     >
       {children}

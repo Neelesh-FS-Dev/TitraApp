@@ -1,13 +1,12 @@
-// src/context/SocketContext.js
 import React, {
   createContext,
   useContext,
   useEffect,
   useCallback,
   useState,
+  useRef,
 } from 'react';
 import { AppState, Alert } from 'react-native';
-
 import WSService from '../api/websocket';
 import { useAuth } from './AuthContext';
 import MessagingService from '../services/messaging';
@@ -18,9 +17,12 @@ export const useSocket = () => useContext(SocketContext);
 export const SocketProvider = ({ children }) => {
   const { user } = useAuth();
   const [isConnected, setIsConnected] = useState(false);
-  const [lastMessageEvent, setLastMessageEvent] = useState(null);
 
-  /* ================= MESSAGE HANDLERS ================= */
+  // Use a ref for message handlers if you don't want to trigger context re-renders
+  // for things like 'typing' which are high-frequency.
+  const [lastMessage, setLastMessage] = useState(null);
+
+  /* ================= HANDLERS ================= */
 
   const handleMessage = useCallback(async signal => {
     const normalized = {
@@ -28,111 +30,88 @@ export const SocketProvider = ({ children }) => {
       content: signal.data?.content,
       timestamp: signal.data?.timestamp || signal.timestamp,
     };
-
     await MessagingService.saveMessage(normalized);
-    setLastMessageEvent(normalized);
+    setLastMessage({ type: 'new_message', data: normalized });
   }, []);
 
   const handleMessageAck = useCallback(async signal => {
     const { localId, messageId } = signal.data;
     await MessagingService.applyServerAck({ localId, messageId });
-
-    setLastMessageEvent({
-      type: 'message_ack',
-      localId,
-      messageId,
-    });
+    setLastMessage({ type: 'ack', localId, messageId });
   }, []);
 
-  const handleTyping = useCallback(signal => {
-    setLastMessageEvent(signal);
-  }, []);
-
-  /* ================= CONNECT ON LOGIN ================= */
+  /* ================= LIFECYCLE ================= */
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      WSService.disconnect();
+      return;
+    }
 
+    // Connect and set status
     WSService.connect();
 
+    // Attach listeners
     WSService.on('connect', () => setIsConnected(true));
     WSService.on('disconnect', () => setIsConnected(false));
-
     WSService.on('message', handleMessage);
     WSService.on('message_ack', handleMessageAck);
-    WSService.on('typing', handleTyping);
+    WSService.on('typing', signal =>
+      setLastMessage({ type: 'typing', ...signal }),
+    );
 
     return () => {
-      WSService.off('message', handleMessage);
-      WSService.off('message_ack', handleMessageAck);
-      WSService.off('typing', handleTyping);
+      // We don't necessarily disconnect here to keep socket alive during minor re-renders
+      // but we do clean up specific listeners
+      WSService.off('message');
+      WSService.off('message_ack');
+      WSService.off('typing');
     };
-  }, [user, handleMessage, handleMessageAck, handleTyping]);
+  }, [user, handleMessage, handleMessageAck]);
 
-  /* ================= APP STATE ================= */
+  /* ================= APP STATE (Foreground/Background) ================= */
 
   useEffect(() => {
-    const sub = AppState.addEventListener('change', state => {
-      if (state === 'active' && user && !WSService.isConnected()) {
+    const subscription = AppState.addEventListener('change', nextAppState => {
+      if (nextAppState === 'active' && user) {
         WSService.connect();
       }
     });
-
-    return () => sub.remove();
+    return () => subscription.remove();
   }, [user]);
 
-  /* ================= PUBLIC API ================= */
+  /* ================= HELPER ACTIONS ================= */
 
-  const sendMessage = useCallback((receiverId, content) => {
-    if (!WSService.isConnected()) return false;
-
-    WSService.emit('message', {
-      receiverId,
-      content,
-    });
-
-    return true;
-  }, []);
-
-  const sendTyping = useCallback((receiverId, isTyping) => {
-    if (!WSService.isConnected()) return;
-
-    WSService.emit('typing', {
-      receiverId,
-      isTyping,
-    });
-  }, []);
-
-  const sendCallOffer = useCallback((receiverId, offer, type) => {
+  const emitEvent = useCallback((event, payload, requireAuth = true) => {
     if (!WSService.isConnected()) {
-      Alert.alert('Offline', 'You must be online to place a call');
+      if (event === 'call_offer') {
+        Alert.alert(
+          'Connection Lost',
+          'Please check your internet and try again.',
+        );
+      }
       return false;
     }
-
-    WSService.emit('call_offer', {
-      receiverId,
-      offer,
-      type,
-    });
-
+    WSService.emit(event, payload);
     return true;
   }, []);
 
+  // Simplified API
+  const api = {
+    isConnected,
+    lastMessage,
+    sendMessage: (receiverId, content) =>
+      emitEvent('message', { receiverId, content }),
+    sendTyping: (receiverId, isTyping) =>
+      emitEvent('typing', { receiverId, isTyping }),
+    sendCallOffer: (receiverId, offer, type) =>
+      emitEvent('call_offer', { receiverId, offer, type }),
+    sendIceCandidate: payload => emitEvent('call_ice_candidate', payload),
+    endCall: payload => emitEvent('call_end', payload),
+    reconnect: () => WSService.connect(),
+  };
+
   return (
-    <SocketContext.Provider
-      value={{
-        isConnected,
-        lastMessageEvent,
-        sendMessage,
-        sendTyping,
-        sendCallOffer,
-        sendIceCandidate: payload =>
-          WSService.emit('call_ice_candidate', payload),
-        endCall: payload => WSService.emit('call_end', payload),
-        reconnect: () => WSService.connect(),
-      }}
-    >
-      {children}
-    </SocketContext.Provider>
+    <SocketContext.Provider value={api}>{children}</SocketContext.Provider>
   );
 };

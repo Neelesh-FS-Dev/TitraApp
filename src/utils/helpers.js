@@ -1,249 +1,211 @@
 import { Alert, Platform, Share } from 'react-native';
 import { storage, Token_KEY, User_KEY } from '@src/utills/storage';
 import { API } from '@src/services/Api';
-
 import { aws_options } from '@src/constants/Config';
 import { RNS3 } from 'react-native-aws3';
 import { logoutCleanup } from '@src/constants/logoutCleanup';
 import { v4 as uuidv4 } from 'uuid';
 import { NavigationService } from '@src/navigation/NavigationService';
 import {
-  clearRoomChat,
-  flushDatabase,
+  getDB,
   updateContactPicture,
+  clearRoomChat,
+  deleteMessages,
+  flushDatabase,
 } from '../database/db';
 
+// Constants
+const COLORS = [
+  '#007AFF',
+  '#34C759',
+  '#FF9500',
+  '#FF3B30',
+  '#AF52DE',
+  '#5856D6',
+  '#5AC8FA',
+  '#FF2D55',
+];
+
+const FILE_SIZES = ['Bytes', 'KB', 'MB', 'GB'];
+const TIME_UNITS = [
+  { unit: 'y', divisor: 31536000 },
+  { unit: 'mo', divisor: 2592000 },
+  { unit: 'w', divisor: 604800 },
+  { unit: 'd', divisor: 86400 },
+  { unit: 'h', divisor: 3600 },
+  { unit: 'm', divisor: 60 },
+];
+
 class Helper {
-  isEmptyString(str) {
-    return str === '' || !str;
-  }
-  generateId() {
-    return uuidv4();
-  }
+  // ============= VALIDATION UTILITIES =============
 
-  formatPhoneNumberSimple(phoneNumber) {
+  isEmptyString = str => !str || str.trim() === '';
+  isEmptyArray = arr => !arr || arr.length === 0;
+
+  isValidEmail = email => {
+    const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    return re.test(email);
+  };
+
+  isValidPhoneNumber = phone => {
+    const re = /^\+?[0-9\s\-\(\)]{10,}$/;
+    return re.test(phone);
+  };
+
+  isValidPassword = password => {
+    const re = /^(?=.*[0-9])(?=.*[A-Z])(?=.*[!@#$%^&*]).{8,100}$/;
+    return re.test(password);
+  };
+
+  validateUserId = userId => /^\+0\d{10}$/.test(userId);
+
+  // ============= STRING MANIPULATION =============
+
+  capitalizeFirstLetter = string =>
+    string
+      ? string.charAt(0).toUpperCase() + string.slice(1).toLowerCase()
+      : '';
+
+  truncateText = (text, maxLength = 50) =>
+    text && text.length > maxLength
+      ? text.substring(0, maxLength) + '...'
+      : text;
+
+  // ============= FORMATTING UTILITIES =============
+
+  formatPhoneNumberSimple = phoneNumber => {
     const cleaned = phoneNumber.replace(/\D/g, '');
-    if (cleaned.length === 11 && cleaned.startsWith('0')) {
-      return `+${cleaned}`;
+    return cleaned.length === 11 && cleaned.startsWith('0')
+      ? `+${cleaned}`
+      : phoneNumber;
+  };
+
+  formatPhoneNumber = input => {
+    const digits = input.replace(/\D/g, '');
+    const match = digits.match(/^0?(\d{3})(\d{3})(\d{4})$/);
+    return match ? `+0 ${match[1]} ${match[2]} ${match[3]}` : input;
+  };
+
+  formatFileSize = bytes => {
+    if (bytes === 0) return '0 Bytes';
+    const i = Math.floor(Math.log(bytes) / Math.log(1024));
+    return `${(bytes / Math.pow(1024, i)).toFixed(2)} ${FILE_SIZES[i]}`;
+  };
+
+  formatTimeAgo = timestamp => {
+    const now = Math.floor(Date.now() / 1000);
+    const date = Math.floor(new Date(timestamp).getTime() / 1000);
+    const diff = now - date;
+
+    if (diff < 60) return 'Just now';
+
+    for (const { unit, divisor } of TIME_UNITS) {
+      const value = Math.floor(diff / divisor);
+      if (value >= 1) return `${value}${unit} ago`;
     }
-    return phoneNumber;
-  }
 
-  validateUserId(userId) {
-    const regex = /^\+0\d{10}$/;
-    return regex.test(userId);
-  }
+    return 'Just now';
+  };
 
-  debounce(func, wait) {
+  // ============= ID & COLOR GENERATION =============
+
+  generateId = () => uuidv4();
+
+  generateMessageId = () =>
+    `${Date.now().toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
+
+  generateRandomColor = () => COLORS[Math.floor(Math.random() * COLORS.length)];
+
+  // ============= PLATFORM UTILITIES =============
+
+  getPlatform = () => Platform.OS;
+  isIOS = () => Platform.OS === 'ios';
+  isAndroid = () => Platform.OS === 'android';
+
+  // ============= PERFORMANCE UTILITIES =============
+
+  debounce = (func, wait) => {
     let timeout;
     return (...args) => {
-      const later = () => {
-        clearTimeout(timeout);
-        func(...args);
-      };
       clearTimeout(timeout);
-      timeout = setTimeout(later, wait);
+      timeout = setTimeout(() => func(...args), wait);
     };
-  }
+  };
 
-  throttle(func, limit) {
+  throttle = (func, limit) => {
     let inThrottle;
     return (...args) => {
       if (!inThrottle) {
         func(...args);
         inThrottle = true;
-        setTimeout(() => {
-          inThrottle = false;
-        }, limit);
+        setTimeout(() => (inThrottle = false), limit);
       }
     };
-  }
+  };
 
-  getPlatform() {
-    return Platform.OS;
-  }
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-  isIOS() {
-    return Platform.OS === 'ios';
-  }
+  // ============= UI UTILITIES =============
 
-  isAndroid() {
-    return Platform.OS === 'android';
-  }
+  showAlert = (title, msg) =>
+    Alert.alert(title, msg, [{ text: 'Ok', style: 'cancel' }]);
 
-  formatFileSize(bytes) {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  }
-
-  formatTimeAgo(timestamp) {
-    const now = new Date();
-    const date = new Date(timestamp);
-    const seconds = Math.floor((now - date) / 1000);
-
-    if (seconds < 60) return 'Just now';
-
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes}m ago`;
-
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
-
-    const days = Math.floor(hours / 24);
-    if (days < 7) return `${days}d ago`;
-
-    const weeks = Math.floor(days / 7);
-    if (weeks < 4) return `${weeks}w ago`;
-
-    const months = Math.floor(days / 30);
-    if (months < 12) return `${months}mo ago`;
-
-    const years = Math.floor(days / 365);
-    return `${years}y ago`;
-  }
-
-  generateRandomColor() {
-    const colors = [
-      '#007AFF',
-      '#34C759',
-      '#FF9500',
-      '#FF3B30',
-      '#AF52DE',
-      '#5856D6',
-      '#5AC8FA',
-      '#FF2D55',
-    ];
-    return colors[Math.floor(Math.random() * colors.length)];
-  }
-
-  capitalizeFirstLetter(string) {
-    if (!string) return '';
-    return string.charAt(0).toUpperCase() + string.slice(1).toLowerCase();
-  }
-
-  truncateText(text, maxLength = 50) {
-    if (!text || text.length <= maxLength) return text;
-    return text.substring(0, maxLength) + '...';
-  }
-
-  sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-  }
-
-  isEmptyArray(arr) {
-    return !arr || arr.length === 0;
-  }
-
-  isValidEmail(email) {
-    const re =
-      /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
-    return re.test(email);
-  }
-
-  isValidPhoneNumber(phone) {
-    const re = /^[+]?[(]?[0-9]{3}[)]?[-\s\]?[0-9]{3}[-\s\]?[0-9]{4,6}$/im;
-    return re.test(phone);
-  }
-
-  isValidPassword(password) {
-    const re =
-      /^(?=.*[0-9])(?=.*[A-Z])(?=.*[!@#$_&-+-()/="':;?,.<>%^&*])[a-zA-Z0-9!@#$_&-+-()/="':;?,.<>%^&*]{8,100}$/;
-    return password.match(re);
-  }
-
-  showAlert(title, msg) {
-    Alert.alert(title, msg, [
-      {
-        text: 'Ok',
-        onPress: () => {},
-        style: 'cancel',
-      },
-    ]);
-  }
-
-  onShare = async () => {
+  shareApp = async () => {
     try {
       const result = await Share.share({
-        message:
-          'Titra is an innovative communication platform designed to offer seamless and versatile messaging and calling experiences. Whether you’re connecting with friends, family, or colleagues, Tatra provides a robust framework for one-to-one communication, enriched with multimedia support and advanced features for enhanced user interaction',
         title: 'Tatra',
+        message:
+          'Titra is an innovative communication platform designed to offer seamless and versatile messaging and calling experiences.',
       });
 
       if (result.action === Share.sharedAction) {
-        if (result.activityType) {
-          console.log('Shared with activity type:', result.activityType);
-        } else {
-          console.log('Shared successfully');
-        }
-      } else if (result.action === Share.dismissedAction) {
-        console.log('Share dismissed');
+        console.log(
+          'Shared',
+          result.activityType ? `with ${result.activityType}` : 'successfully',
+        );
       }
     } catch (error) {
-      console.error('Error sharing:', error);
+      console.error('Share error:', error);
     }
   };
 
-  generateMessageId = () => {
-    const timestamp = Date.now().toString(36);
-    const random = Math.random().toString(36).substr(2, 6);
-    return `${timestamp}_${random}`;
-  };
+  // ============= CONTACT & ROOM OPERATIONS =============
 
-  async findSavedContacts(list, phone) {
-    const found = list.find(contact => contact.phoneNumber === phone);
-    return found || null;
-  }
+  findSavedContact = (contacts, phoneNumber) =>
+    contacts.find(contact => contact.phoneNumber === phoneNumber) || null;
 
-  async groupContacts(contacts, list) {
-    const groupedMap = {};
+  groupContacts = async (contacts, savedContacts) => {
+    const grouped = {};
 
-    for (let index = 0; index < contacts.length; index++) {
-      const contact = contacts[index];
+    for (const [index, contact] of contacts.entries()) {
       const letter = contact.firstName.charAt(0).toUpperCase();
-
-      if (!groupedMap[letter]) {
-        groupedMap[letter] = [];
-      }
-
-      const savedContact = await this.findSavedContacts(
-        list,
+      const savedContact = this.findSavedContact(
+        savedContacts,
         contact.phoneNumber,
       );
 
-      groupedMap[letter].push({
+      if (!grouped[letter]) grouped[letter] = [];
+
+      grouped[letter].push({
         id: index.toString(),
-        isSaved: savedContact != null,
-        firstName: contact.firstName,
-        lastName: contact.lastName,
-        phoneNumber: contact.phoneNumber,
-        image: savedContact ? savedContact.profileImage : contact.image,
+        isSaved: !!savedContact,
+        ...contact,
+        image: savedContact?.profileImage || contact.image,
       });
     }
 
-    return Object.entries(groupedMap)
+    return Object.entries(grouped)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([letter, data]) => ({
-        title: letter,
-        data,
-      }));
-  }
+      .map(([title, data]) => ({ title, data }));
+  };
 
-  async updateGroupContacts(contacts, list, db) {
-    const groupedMap = {};
+  updateGroupContacts = async (contacts, savedContacts, db) => {
+    const grouped = {};
 
-    for (let index = 0; index < contacts.length; index++) {
-      const contact = contacts[index];
+    for (const [index, contact] of contacts.entries()) {
       const letter = contact.firstName.charAt(0).toUpperCase();
-
-      if (!groupedMap[letter]) {
-        groupedMap[letter] = [];
-      }
-
-      const savedContact = await this.findSavedContacts(
-        list,
+      const savedContact = this.findSavedContact(
+        savedContacts,
         contact.phoneNumber,
       );
 
@@ -255,59 +217,78 @@ class Helper {
         );
       }
 
-      groupedMap[letter].push({
+      if (!grouped[letter]) grouped[letter] = [];
+
+      grouped[letter].push({
         id: index.toString(),
-        isSaved: savedContact != null,
-        firstName: contact.firstName,
-        lastName: contact.lastName,
-        phoneNumber: contact.phoneNumber,
-        image: savedContact ? savedContact.profileImage : contact.image,
+        isSaved: !!savedContact,
+        ...contact,
+        image: savedContact?.profileImage || contact.image,
       });
     }
 
-    return Object.entries(groupedMap)
+    return Object.entries(grouped)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([letter, data]) => ({
-        title: letter,
-        data,
-      }));
-  }
+      .map(([title, data]) => ({ title, data }));
+  };
 
-  async groupRoomData(contacts, list, messages, id) {
+  getLastMessageByRoomId = (messages, roomId, userId) => {
+    const filtered = messages.filter(
+      msg => msg.roomId === roomId && !msg.isDeleted,
+    );
+
+    if (filtered.length === 0) return null;
+
+    const unreadCount = filtered.filter(
+      msg => msg.msgStatus !== 'seen' && msg.senderId !== userId,
+    ).length;
+
+    const lastMessage = filtered.reduce((latest, current) =>
+      new Date(current.createdAt) > new Date(latest.createdAt)
+        ? current
+        : latest,
+    );
+
+    return {
+      ...lastMessage,
+      unreadCount,
+      text: lastMessage.text || '',
+      createdAt: lastMessage.createdAt || '',
+    };
+  };
+
+  groupRoomData = (contacts, rooms, messages, userId) => {
     const normalize = str => str.replace(/\D/g, '');
-    const mergedRooms = [];
 
-    for (const room of list) {
-      const lastMessage = this.getLastMessageByRoomId(
-        messages,
-        room?.roomId,
-        id,
-      );
+    return rooms
+      .map(room => {
+        const lastMessage = this.getLastMessageByRoomId(
+          messages,
+          room.roomId,
+          userId,
+        );
+        const contact = contacts.find(
+          c => normalize(c.phoneNumber) === normalize(room.titra_no),
+        );
 
-      const matchedContact = contacts.find(
-        contact => normalize(contact.phoneNumber) === normalize(room.titra_no),
-      );
+        if (contact) {
+          return {
+            ...room,
+            friend_name: `${contact.firstName} ${contact.lastName}`,
+            titra_no: contact.phoneNumber,
+            picture: contact.image,
+            unreadCount: lastMessage?.unreadCount ?? 0,
+            lastMessage: lastMessage?.text || '',
+            date: lastMessage?.createdAt || '',
+            msgStatus: lastMessage?.msgStatus,
+            senderId: lastMessage?.senderId,
+            msgType: lastMessage?.type,
+            fileName: lastMessage?.fileName || '',
+            total: lastMessage?.total || '',
+          };
+        }
 
-      if (matchedContact) {
-        const { firstName, lastName, phoneNumber, ...rest } = matchedContact;
-
-        mergedRooms.push({
-          ...room,
-          ...rest,
-          friend_name: `${firstName} ${lastName}`,
-          titra_no: phoneNumber,
-          unreadCount: lastMessage?.unreadCount ?? 0,
-          lastMessage: lastMessage?.text || '',
-          date: lastMessage?.createdAt || '',
-          picture: rest.image,
-          msgStatus: lastMessage?.msgStatus,
-          senderId: lastMessage?.senderId,
-          msgType: lastMessage?.type,
-          fileName: lastMessage?.fileName || '',
-          total: lastMessage?.total || '',
-        });
-      } else {
-        mergedRooms.push({
+        return {
           ...room,
           unreadCount: lastMessage?.unreadCount ?? 0,
           lastMessage: lastMessage?.text || '',
@@ -318,67 +299,32 @@ class Helper {
           senderId: lastMessage?.senderId,
           fileName: lastMessage?.fileName || '',
           total: lastMessage?.total || '',
-        });
-      }
-    }
-
-    return mergedRooms.length > 1
-      ? mergedRooms.sort((a, b) => new Date(b.date) - new Date(a.date))
-      : mergedRooms;
-  }
-
-  async groupCallData(calls, contacts) {
-    const normalize = str => str.replace(/\D/g, '');
-    const mergedCalls = [];
-
-    for (const call of calls) {
-      const matchedContact = contacts.find(
-        contact => normalize(contact.phoneNumber) === normalize(call.titra_no),
-      );
-
-      if (matchedContact) {
-        mergedCalls.push({
-          ...call,
-          sender_name: matchedContact.firstName + ' ' + matchedContact.lastName,
-          senderAvatar: matchedContact.image,
-        });
-      } else {
-        mergedCalls.push(call);
-      }
-    }
-
-    return mergedCalls.length > 1
-      ? mergedCalls.sort((a, b) => new Date(b.date) - new Date(a.date))
-      : mergedCalls;
-  }
-
-  getLastMessageByRoomId = (messages, roomId, id) => {
-    const filtered = messages.filter(
-      msg => msg.roomId === roomId && msg.isDeleted === false,
-    );
-
-    if (filtered.length === 0) return null;
-
-    const unreadMessages = filtered.filter(
-      item => item.msgStatus !== 'seen' && item.senderId !== id,
-    );
-
-    const latest = filtered.reduce((a, b) =>
-      new Date(b.createdAt) > new Date(a.createdAt) ? b : a,
-    );
-
-    return {
-      ...latest,
-      unreadCount: unreadMessages.length,
-    };
+        };
+      })
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
   };
 
-  formatPhoneNumber(input) {
-    const digits = input.replace(/\D/g, '');
-    const match = digits.match(/^0?(\d{3})(\d{3})(\d{4})$/);
-    if (!match) return input;
-    return `+0 ${match[1]} ${match[2]} ${match[3]}`;
-  }
+  groupCallData = (calls, contacts) => {
+    const normalize = str => str.replace(/\D/g, '');
+
+    return calls
+      .map(call => {
+        const contact = contacts.find(
+          c => normalize(c.phoneNumber) === normalize(call.titra_no),
+        );
+
+        return contact
+          ? {
+              ...call,
+              sender_name: `${contact.firstName} ${contact.lastName}`,
+              senderAvatar: contact.image,
+            }
+          : call;
+      })
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
+  };
+
+  // ============= MESSAGE OPERATIONS =============
 
   deleteMessage = messageIds => {
     const db = getDB();
@@ -390,37 +336,40 @@ class Helper {
     clearRoomChat(db, roomId);
   };
 
-  // async logout() {
-  //   try {
-  //     await API.logoutUser();
-  //     logoutCleanup();
-  //     storage.removeItem(Token_KEY);
-  //     storage.removeItem(User_KEY);
-  //     NavigationService.reset();
-  //   } catch (error) {
-  //     logoutCleanup();
-  //     storage.removeItem(Token_KEY);
-  //     storage.removeItem(User_KEY);
-  //     NavigationService.reset();
-  //     console.log('Error in Logout API', error?.response?.data?.message);
-  //   }
-  // }
+  // ============= AUTH OPERATIONS =============
 
-  async deleteAccount() {
+  logout = async () => {
+    try {
+      await API.logoutUser();
+    } catch (error) {
+      console.log('Logout API error:', error?.response?.data?.message);
+    } finally {
+      this.performLogoutCleanup();
+    }
+  };
+
+  deleteAccount = async () => {
     try {
       await API.deleteMyAccount();
       const db = getDB();
-      flushDatabase(db);
-      // logoutCleanup();
-      storage.removeItem(Token_KEY);
-      storage.removeItem(User_KEY);
-      NavigationService.reset();
+      await flushDatabase(db);
+      this.performLogoutCleanup();
     } catch (error) {
-      console.log(error);
+      console.log('Delete account error:', error);
+      this.performLogoutCleanup();
     }
-  }
+  };
 
-  async uploadImageOnRNS3(imageData, onTotal, onProgress) {
+  performLogoutCleanup = () => {
+    logoutCleanup();
+    storage.removeItem(Token_KEY);
+    storage.removeItem(User_KEY);
+    NavigationService.reset();
+  };
+
+  // ============= FILE UPLOAD =============
+
+  uploadImageOnRNS3 = async (imageData, onTotal, onProgress) => {
     try {
       const response = await RNS3.put(
         {
@@ -430,19 +379,20 @@ class Helper {
         },
         aws_options,
       ).progress(progress => {
-        onTotal(progress.total);
-        onProgress(Math.round((progress.loaded / progress.total) * 100));
+        onTotal?.(progress.total);
+        onProgress?.(Math.round((progress.loaded / progress.total) * 100));
       });
 
       return {
-        result: response?.body?.postResponse?.location,
+        url: response?.body?.postResponse?.location,
         status: response.status,
+        success: response.status === 201,
       };
     } catch (error) {
-      return error;
+      console.error('Upload error:', error);
+      return { success: false, error };
     }
-  }
+  };
 }
 
-const helper = new Helper();
-export default helper;
+export default new Helper();

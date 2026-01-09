@@ -1,4 +1,3 @@
-/* eslint-disable react-native/no-unused-styles */
 import React, {
   useCallback,
   useDeferredValue,
@@ -19,357 +18,188 @@ import {
   Text,
   Image,
 } from 'react-native';
-import FlatListComponent from './components/FlatListComponent';
-
+import { useFocusEffect } from '@react-navigation/native';
 import MaskInputText from 'react-native-mask-input';
+
+// Custom Hooks & Services
 import useCustomTheme from '../../hooks/useCustomTheme';
 import { useAppSelector } from '../../redux/store/hooks';
+import { useSocket } from '../../context/SocketContext';
 import {
   createRoom,
   getAllRooms,
   getDB,
-  initDB,
   readMessages,
 } from '../../database/db';
-import socketServices from '../../services/socketService';
 import { API } from '../../services/Api';
 import helper from '../../utils/helpers';
-import { requestPermissionAndGetToken } from '../../fcm/Notifications';
-import { useFocusEffect } from '@react-navigation/native';
 import { images } from '../../assets/images/index';
 import useIsRTL from '../../hooks/useIsRTL';
+
+// Components
+import FlatListComponent from './components/FlatListComponent';
 
 const ChatList = () => {
   const { isRTL } = useIsRTL();
   const { colors } = useCustomTheme();
-  const [showSearch, setShowSearch] = useState(false);
-  const [inputVisible, setInputVisible] = useState(false);
-  const searchAnim = useRef(new Animated.Value(0)).current;
-  const inputFadeAnim = useRef(new Animated.Value(0)).current;
-  const [data, setData] = useState([]);
-  const [backupData, setBackupData] = useState([]);
-  const [phone, setPhone] = useState('+0 ');
-  const [query, setQuery] = useState('');
-  const defferedQuery = useDeferredValue(query);
+  const { isConnected } = useSocket();
   const { user } = useAppSelector(state => state.auth);
   const { contacts } = useAppSelector(state => state.contact);
   const { theme } = useAppSelector(state => state.theme);
+
+  // State
+  const [data, setData] = useState([]);
+  const [backupData, setBackupData] = useState([]);
+  const [showSearch, setShowSearch] = useState(false);
+  const [phone, setPhone] = useState('+0 ');
+  const [query, setQuery] = useState('');
+
+  // Refs for performance
+  const dataRef = useRef([]);
   const phoneRef = useRef(null);
+  const searchAnim = useRef(new Animated.Value(0)).current;
+  const inputFadeAnim = useRef(new Animated.Value(0)).current;
+
   const styles = useRTLStyles(isRTL);
   const db = getDB();
+  const deferredQuery = useDeferredValue(query);
 
-  // Socket event handlers
-  const socketEventHandlers = useMemo(
-    () => ({
-      connect: () => console.log('[SOCKET] Connected:', socketServices.id),
-      disconnect: reason => console.log('[SOCKET] Disconnected:', reason),
-      reconnect: attempt =>
-        console.log('[SOCKET] Reconnected after attempt:', attempt),
-      receiveMessage: handleReceiveMessage,
-      deleteMessages: () => setTimeout(fetchAllRooms, 800),
-      allMessageSeen: () => setTimeout(fetchAllRooms, 800),
-      messageStatusUpdated: () => setTimeout(fetchAllRooms, 800),
-      receiveCallMessage: () => {},
-      ping: () => socketServices.emit('pong'),
-    }),
-    [user],
+  /* ================= ROOM DATA ENGINE ================= */
+
+  const fetchAllRooms = useCallback(async () => {
+    try {
+      const [rooms, messages] = await Promise.all([
+        getAllRooms(db),
+        readMessages(db),
+      ]);
+
+      if (rooms?.length > 0) {
+        const processed = helper.groupRoomData(
+          contacts,
+          rooms,
+          messages,
+          user?._id,
+        );
+        dataRef.current = processed;
+        setData(processed);
+        setBackupData(processed);
+      }
+    } catch (error) {
+      console.error('[DB ERROR] Failed to fetch rooms:', error);
+    }
+  }, [contacts, user?._id, db]);
+
+  const handleIncomingMessage = useCallback(
+    msg => {
+      const roomId = `${msg.receiverId}_${msg.senderId}`;
+
+      // 1. Update UI state immediately using optimized helper
+      const updated = helper.updateSingleRoomInMemory(
+        dataRef.current,
+        roomId,
+        msg,
+        user,
+      );
+      dataRef.current = updated;
+      setData([...updated]);
+
+      // 2. Persist to DB in background
+      const roomObj = helper.createRoomObject(roomId, msg, user);
+      createRoom(db, roomObj);
+    },
+    [user, db],
   );
 
-  // Handle incoming messages
-  function handleReceiveMessage(msg) {
-    const roomId = `${msg.receiverId}_${msg.senderId}`;
+  /* ================= SOCKET LISTENERS ================= */
 
-    setData(prevRooms => {
-      if (prevRooms.length === 0) {
-        const roomObject = createRoomObject(roomId, msg);
-        createRoom(db, roomObject);
-        return [roomObject];
-      }
+  useFocusEffect(
+    useCallback(() => {
+      const socket = helper.getSocketInstance(); // Accessing global instance
 
-      const isRoomExist = prevRooms.find(item => item?.roomId == roomId);
+      const events = {
+        receiveMessage: handleIncomingMessage,
+        deleteMessages: fetchAllRooms,
+        allMessageSeen: fetchAllRooms,
+        messageStatusUpdated: fetchAllRooms,
+      };
 
-      if (isRoomExist) {
-        const arr = prevRooms.map(room =>
-          room.roomId === roomId
-            ? {
-                ...room,
-                lastMessage: msg?.text,
-                date: msg?.createdAt,
-                unreadCount: 1 + room.unreadCount,
-                senderId: msg.senderId,
-                msgType: msg?.type,
-                fileName: msg?.fileName || '',
-                total: msg?.total || '',
-              }
-            : room,
-        );
-        return arr.sort(
-          (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
-        );
-      }
+      Object.entries(events).forEach(([ev, fn]) => socket.on(ev, fn));
+      fetchAllRooms();
 
-      const roomObject = createRoomObject(roomId, msg);
-      createRoom(db, roomObject);
-      return [roomObject, ...prevRooms].sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
-      );
-    });
-  }
+      return () => {
+        Object.keys(events).forEach(ev => socket.off(ev));
+      };
+    }, [handleIncomingMessage, fetchAllRooms]),
+  );
 
-  // Create room object
-  function createRoomObject(roomId, msg) {
-    return {
-      roomId: roomId,
-      my_Id: msg.receiverId || '',
-      friend_id: msg.senderId,
-      my_name: `${user?.firstName} ${user?.lastName}`,
-      friend_name: '',
-      picture: msg?.senderAvatar,
-      titra_no: msg?.senderNumber,
-      unreadCount: 1,
-      lastMessage: msg?.text,
-      date: msg?.createdAt,
-      msgStatus: 'delivered',
-      senderId: msg.senderId,
-      msgType: msg?.type,
-      fileName: msg?.fileName || '',
-      total: msg?.total || '',
-    };
-  }
+  /* ================= SEARCH LOGIC ================= */
 
-  // Search users
   useEffect(() => {
-    if (phone?.length <= 5) return;
+    if (deferredQuery.length <= 5) return;
 
-    const debounceTimer = setTimeout(async () => {
-      const phoneMatched = backupData?.filter(item =>
-        item?.titra_no.includes(defferedQuery),
+    const timer = setTimeout(async () => {
+      const matched = backupData.filter(item =>
+        item.titra_no.includes(deferredQuery),
       );
-      setData(phoneMatched);
 
-      if (phoneMatched.length === 0) {
+      if (matched.length > 0) {
+        setData(matched);
+      } else {
         try {
-          const { data } = await API.searchUserInDb({
-            phoneNumber: defferedQuery,
+          const { data: userData } = await API.searchUserInDb({
+            phoneNumber: deferredQuery,
           });
-
-          const roomObject = {
-            roomId: user?._id + '_' + data?._id,
-            my_Id: user?._id || '',
-            friend_id: data?._id,
-            my_name: `${user?.firstName} ${user?.lastName}`,
-            friend_name: '',
-            picture: data?.profileImage,
-            titra_no: data?.phoneNumber,
-            unreadCount: 0,
-            lastMessage: '',
-            date: '',
-            msgStatus: 'delivered',
-            senderId: '',
-            msgType: 'text',
-            fileName: '',
-            total: '',
-          };
-
-          setData(prevData => [roomObject, ...prevData]);
-          setBackupData(prevData => [roomObject, ...prevData]);
-          createRoom(db, roomObject);
-
-          setQuery('');
-          setPhone('+0 ');
-          setShowSearch(false);
-          setInputVisible(false);
-          Keyboard.dismiss();
-        } catch (error) {
-          console.log('[API ERROR] searchUserInDb failed:', error);
+          if (userData) {
+            const newRoom = helper.createRoomObject(
+              `${user?._id}_${userData._id}`,
+              { senderId: userData._id },
+              user,
+            );
+            setData(prev => [newRoom, ...prev]);
+            createRoom(db, newRoom);
+          }
+        } catch (err) {
+          console.log('Search failed:', err);
         }
       }
-    }, 400);
+    }, 500);
 
-    return () => clearTimeout(debounceTimer);
-  }, [defferedQuery, backupData]);
+    return () => clearTimeout(timer);
+  }, [deferredQuery, backupData, user, db]);
 
-  // Open search animation
-  const openSearch = () => {
-    setShowSearch(true);
-    setInputVisible(true);
+  /* ================= ANIMATIONS ================= */
+
+  const toggleSearch = open => {
+    if (open) setShowSearch(true);
+
     Animated.parallel([
       Animated.timing(searchAnim, {
-        toValue: 1,
-        duration: 150,
+        toValue: open ? 1 : 0,
+        duration: 200,
         useNativeDriver: false,
         easing: Easing.out(Easing.ease),
       }),
       Animated.timing(inputFadeAnim, {
-        toValue: 1,
-        duration: 150,
-        useNativeDriver: true,
-      }),
-    ]).start(() => {
-      phoneRef.current?.focus();
-    });
-  };
-
-  // Close search animation
-  const closeSearch = () => {
-    setPhone('+0 ');
-    setData(backupData);
-    Animated.parallel([
-      Animated.timing(searchAnim, {
-        toValue: 0,
-        duration: 250,
-        useNativeDriver: false,
-        easing: Easing.in(Easing.ease),
-      }),
-      Animated.timing(inputFadeAnim, {
-        toValue: 0,
+        toValue: open ? 1 : 0,
         duration: 200,
         useNativeDriver: true,
       }),
     ]).start(() => {
-      setInputVisible(false);
-      setShowSearch(false);
-      Keyboard.dismiss();
+      if (!open) {
+        setShowSearch(false);
+        setPhone('+0 ');
+        setData(backupData);
+        Keyboard.dismiss();
+      } else {
+        phoneRef.current?.focus();
+      }
     });
   };
 
   const inputWidth = searchAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['0%', '90%'],
+    outputRange: ['0%', '85%'],
   });
-
-  // Fetch all rooms
-  const fetchAllRooms = async () => {
-    try {
-      const fetchedAllRooms = await getAllRooms(db);
-      console.log('Fetched rooms count:', fetchedAllRooms?.length);
-
-      if (fetchedAllRooms?.length > 0) {
-        const messages = await readMessages(db);
-        console.log('Fetched messages count:', messages?.length);
-
-        const allRooms = await helper.groupRoomData(
-          contacts,
-          fetchedAllRooms,
-          messages,
-          user?._id || '',
-        );
-
-        console.log('Processed rooms:', allRooms?.length);
-        setData(allRooms);
-        setBackupData(allRooms);
-      } else {
-        console.log('No rooms found in database');
-        setData([]);
-        setBackupData([]);
-      }
-    } catch (error) {
-      console.error('Error while Reading Rooms:', error);
-    }
-  };
-  useEffect(() => {
-    // Initialize database on component mount
-    const initialize = async () => {
-      try {
-        await initDB();
-        console.log('Database initialized on mount');
-      } catch (error) {
-        console.error('Failed to initialize database on mount:', error);
-      }
-    };
-
-    initialize();
-  }, []);
-  // Connect socket
-  const connectSocket = async () => {
-    try {
-      const fcmToken = await requestPermissionAndGetToken();
-      socketServices.emit('register', {
-        userId: user?._id,
-        fcmToken,
-        existingUser: user,
-      });
-    } catch (err) {
-      console.log('[SOCKET ERROR] register failed:', err);
-    }
-  };
-
-  // Socket setup
-  useEffect(() => {
-    const socketEvents = [
-      ['connect', socketEventHandlers.connect],
-      ['disconnect', socketEventHandlers.disconnect],
-      ['reconnect', socketEventHandlers.reconnect],
-    ];
-
-    socketEvents.forEach(([event, handler]) => {
-      socketServices.on(event, handler);
-    });
-
-    return () => {
-      socketEvents.forEach(([event, handler]) => {
-        socketServices.off(event, handler);
-      });
-    };
-  }, []);
-
-  // Focus effect for initial load
-  useFocusEffect(
-    useCallback(() => {
-      connectSocket();
-      fetchAllRooms();
-    }, [contacts]),
-  );
-
-  // Set user online
-  useEffect(() => {
-    if (user?._id) {
-      socketServices.emit('userOnline', user._id);
-    }
-  }, [user?._id]);
-
-  // Socket event listeners
-  useFocusEffect(
-    useCallback(() => {
-      const events = [
-        ['receiveMessage', socketEventHandlers.receiveMessage],
-        ['deleteMessages', socketEventHandlers.deleteMessages],
-        ['allMessageSeen', socketEventHandlers.allMessageSeen],
-        ['messageStatusUpdated', socketEventHandlers.messageStatusUpdated],
-        ['receiveCallMessage', socketEventHandlers.receiveCallMessage],
-        ['ping', socketEventHandlers.ping],
-      ];
-
-      events.forEach(([event, handler]) => {
-        socketServices.on(event, handler);
-      });
-
-      return () => {
-        events.forEach(([event, handler]) => {
-          socketServices.off(event, handler);
-        });
-      };
-    }, [user]),
-  );
-
-  // Handle phone input selection
-  const handleSelectionChange = e => {
-    const { start, end } = e.nativeEvent.selection;
-    if (start < 3 || end < 3) {
-      phoneRef.current?.setNativeProps({
-        selection: { start: 3, end: 3 },
-      });
-    }
-  };
-
-  // Handle phone input change
-  const handleInputChange = value => {
-    if (value.length === 1 && !/^[A-Za-z]/.test(value)) {
-      return;
-    }
-    setPhone(value);
-    setQuery(value);
-  };
 
   return (
     <View style={styles.container}>
@@ -378,96 +208,58 @@ const ChatList = () => {
         backgroundColor="transparent"
         barStyle="light-content"
       />
+
       <View style={[styles.topView, { backgroundColor: colors.Primary }]}>
         {showSearch && (
           <Animated.View
             style={[
               styles.searchContainer,
-              {
-                width: inputWidth,
-                borderColor: theme == 'light' ? colors.White : colors.Black,
-              },
+              { width: inputWidth, borderColor: colors.White },
             ]}
           >
-            {inputVisible && (
-              <Animated.View
-                style={[styles.inputFade, { opacity: inputFadeAnim }]}
-              >
-                <MaskInputText
-                  ref={phoneRef}
-                  style={[styles.input, { color: colors.White }]}
-                  placeholder="+0 000 000 0000"
-                  placeholderTextColor={colors.White}
-                  cursorColor={colors.White}
-                  selectionColor={colors.White}
-                  value={phone}
-                  mask={[
-                    '+',
-                    '0',
-                    ' ',
-                    /\d/,
-                    /\d/,
-                    /\d/,
-                    ' ',
-                    /\d/,
-                    /\d/,
-                    /\d/,
-                    ' ',
-                    /\d/,
-                    /\d/,
-                    /\d/,
-                    /\d/,
-                  ]}
-                  onChangeText={masked => {
-                    if (!masked.startsWith('+0 ')) return;
-                    handleInputChange(masked);
-                  }}
-                  onSelectionChange={handleSelectionChange}
-                  keyboardType="phone-pad"
-                  returnKeyType="done"
-                />
-              </Animated.View>
-            )}
+            <Animated.View style={{ opacity: inputFadeAnim, flex: 1 }}>
+              <MaskInputText
+                ref={phoneRef}
+                style={[styles.input, { color: colors.White }]}
+                placeholder="+0 000 000 0000"
+                placeholderTextColor="rgba(255,255,255,0.6)"
+                value={phone}
+                onChangeText={masked => {
+                  setPhone(masked);
+                  setQuery(masked);
+                }}
+                mask={[
+                  '+',
+                  '0',
+                  ' ',
+                  /\d/,
+                  /\d/,
+                  /\d/,
+                  ' ',
+                  /\d/,
+                  /\d/,
+                  /\d/,
+                  ' ',
+                  /\d/,
+                  /\d/,
+                  /\d/,
+                  /\d/,
+                ]}
+                keyboardType="phone-pad"
+              />
+            </Animated.View>
           </Animated.View>
         )}
 
-        <View style={styles.searchIconWrapper}>
-          <TouchableOpacity
-            hitSlop={{ top: 25, bottom: 25, right: 25, left: 25 }}
-            onPress={showSearch ? closeSearch : openSearch}
-          >
-            {showSearch ? (
-              <Image source={images.Cross} style={{ width: 16, height: 16 }} />
-            ) : (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  borderRadius: 18,
-                  borderWidth: 1,
-                  borderColor: '#E0E0E2',
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 14,
-                    color: '#FDFDFDFF',
-                    marginRight: 6,
-                    fontWeight: '500',
-                  }}
-                >
-                  Tap to search
-                </Text>
-                <Image
-                  source={images.Search}
-                  style={{ width: 16, height: 16 }}
-                />
-              </View>
-            )}
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          onPress={() => toggleSearch(!showSearch)}
+          style={styles.searchIconWrapper}
+        >
+          <Image
+            source={showSearch ? images.Cross : images.Search}
+            style={{ width: 20, height: 20, tintColor: colors.White }}
+          />
+        </TouchableOpacity>
       </View>
 
       <View style={styles.bottomView}>
@@ -477,47 +269,35 @@ const ChatList = () => {
   );
 };
 
-const useRTLStyles = isRTL => {
-  return useMemo(
+const useRTLStyles = isRTL =>
+  useMemo(
     () =>
       StyleSheet.create({
-        container: {
-          flex: 1,
-        },
+        container: { flex: 1 },
         topView: {
-          height: 125,
-          borderBottomLeftRadius: 15,
-          borderBottomRightRadius: 15,
+          height: 110,
+          borderBottomLeftRadius: 20,
+          borderBottomRightRadius: 20,
           flexDirection: isRTL ? 'row-reverse' : 'row',
           alignItems: 'center',
-          justifyContent: 'space-between',
-          paddingHorizontal: 16,
-          paddingTop: 40,
+          paddingHorizontal: 20,
+          paddingTop: 30,
         },
-        bottomView: { flex: 1, paddingHorizontal: 16, paddingTop: 20 },
         searchContainer: {
-          height: 40,
+          height: 45,
           borderWidth: 1,
-          borderRadius: 8,
-          paddingHorizontal: 10,
-          overflow: 'hidden',
+          borderRadius: 12,
+          paddingHorizontal: 15,
+          justifyContent: 'center',
         },
-        inputFade: {
-          flex: 1,
-          flexDirection: isRTL ? 'row-reverse' : 'row',
-        },
-        input: {
-          fontSize: 16,
-          height: 40,
-          width: '100%',
-        },
+        input: { fontSize: 16, height: '100%' },
         searchIconWrapper: {
-          flex: 1,
-          alignItems: isRTL ? 'flex-start' : 'flex-end',
+          padding: 10,
+          marginLeft: 'auto',
         },
+        bottomView: { flex: 1, paddingHorizontal: 10 },
       }),
     [isRTL],
   );
-};
 
 export default React.memo(ChatList);
