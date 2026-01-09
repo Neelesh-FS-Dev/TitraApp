@@ -21,10 +21,12 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import MaskInputText from 'react-native-mask-input';
 
-// Custom Hooks & Services
+// CUSTOM HOOKS & SERVICES
 import useCustomTheme from '../../hooks/useCustomTheme';
 import { useAppSelector } from '../../redux/store/hooks';
-import { useSocket } from '../../context/SocketContext';
+import { useSocket } from '../../context/SocketContext'; // ✅ ADDED
+
+// DATABASE
 import {
   createRoom,
   getAllRooms,
@@ -36,25 +38,25 @@ import helper from '../../utils/helpers';
 import { images } from '../../assets/images/index';
 import useIsRTL from '../../hooks/useIsRTL';
 
-// Components
+// COMPONENTS
 import FlatListComponent from './components/FlatListComponent';
 
 const ChatList = () => {
   const { isRTL } = useIsRTL();
   const { colors } = useCustomTheme();
-  const { isConnected } = useSocket();
+  const { lastMessage } = useSocket(); // ✅ ADDED
   const { user } = useAppSelector(state => state.auth);
   const { contacts } = useAppSelector(state => state.contact);
   const { theme } = useAppSelector(state => state.theme);
 
-  // State
+  // STATE
   const [data, setData] = useState([]);
   const [backupData, setBackupData] = useState([]);
   const [showSearch, setShowSearch] = useState(false);
   const [phone, setPhone] = useState('+0 ');
   const [query, setQuery] = useState('');
 
-  // Refs for performance
+  // REFS
   const dataRef = useRef([]);
   const phoneRef = useRef(null);
   const searchAnim = useRef(new Animated.Value(0)).current;
@@ -65,12 +67,11 @@ const ChatList = () => {
   const deferredQuery = useDeferredValue(query);
 
   /* ================= ROOM DATA ENGINE ================= */
-
   const fetchAllRooms = useCallback(async () => {
     try {
       const [rooms, messages] = await Promise.all([
-        getAllRooms(db),
-        readMessages(db),
+        getAllRooms(),
+        readMessages(),
       ]);
 
       if (rooms?.length > 0) {
@@ -80,67 +81,49 @@ const ChatList = () => {
           messages,
           user?._id,
         );
-        dataRef.current = processed;
-        setData(processed);
-        setBackupData(processed);
+
+        const validRooms = processed.filter(
+          item => item?.roomId && !item.__isPreview,
+        );
+
+        dataRef.current = validRooms;
+        setData(validRooms);
+        setBackupData(validRooms);
       }
     } catch (error) {
       console.error('[DB ERROR] Failed to fetch rooms:', error);
     }
-  }, [contacts, user?._id, db]);
-
-  const handleIncomingMessage = useCallback(
-    msg => {
-      const roomId = `${msg.receiverId}_${msg.senderId}`;
-
-      // 1. Update UI state immediately using optimized helper
-      const updated = helper.updateSingleRoomInMemory(
-        dataRef.current,
-        roomId,
-        msg,
-        user,
-      );
-      dataRef.current = updated;
-      setData([...updated]);
-
-      // 2. Persist to DB in background
-      const roomObj = helper.createRoomObject(roomId, msg, user);
-      createRoom(db, roomObj);
-    },
-    [user, db],
-  );
+  }, [contacts, user?._id]);
 
   /* ================= SOCKET LISTENERS ================= */
+  useEffect(() => {
+    if (!lastMessage) return;
+
+    // Refresh rooms when new message arrives
+    if (lastMessage.type === 'receiveMessage') {
+      fetchAllRooms();
+    }
+  }, [lastMessage, fetchAllRooms]);
 
   useFocusEffect(
     useCallback(() => {
-      const socket = helper.getSocketInstance(); // Accessing global instance
-
-      const events = {
-        receiveMessage: handleIncomingMessage,
-        deleteMessages: fetchAllRooms,
-        allMessageSeen: fetchAllRooms,
-        messageStatusUpdated: fetchAllRooms,
-      };
-
-      Object.entries(events).forEach(([ev, fn]) => socket.on(ev, fn));
       fetchAllRooms();
-
-      return () => {
-        Object.keys(events).forEach(ev => socket.off(ev));
-      };
-    }, [handleIncomingMessage, fetchAllRooms]),
+    }, [fetchAllRooms]),
   );
 
   /* ================= SEARCH LOGIC ================= */
-
   useEffect(() => {
     if (deferredQuery.length <= 5) return;
 
     const timer = setTimeout(async () => {
+      console.log('🔍 SEARCH QUERY:', deferredQuery);
+      console.log('📦 BACKUP DATA:', backupData);
+
       const matched = backupData.filter(item =>
-        item.titra_no.includes(deferredQuery),
+        item?.titra_no?.includes(deferredQuery),
       );
+
+      console.log('✅ MATCHED LOCAL ROOMS:', matched);
 
       if (matched.length > 0) {
         setData(matched);
@@ -149,26 +132,52 @@ const ChatList = () => {
           const { data: userData } = await API.searchUserInDb({
             phoneNumber: deferredQuery,
           });
+
+          console.log('🌐 API USER DATA:', userData);
+
           if (userData) {
-            const newRoom = helper.createRoomObject(
-              `${user?._id}_${userData._id}`,
-              { senderId: userData._id },
-              user,
-            );
-            setData(prev => [newRoom, ...prev]);
-            createRoom(db, newRoom);
+            const roomId = `${user?._id}_${userData._id}`;
+
+            // Check if room already exists
+            const existingRoom = backupData.find(r => r?.roomId === roomId);
+
+            if (existingRoom) {
+              setData([existingRoom]);
+              return;
+            }
+
+            // Preview room (not created in DB yet)
+            const previewRoom = {
+              roomId,
+              my_Id: user?._id,
+              friend_id: userData._id,
+              my_name: `${user?.firstName} ${user?.lastName}`,
+              friend_name: `${userData.firstName} ${userData.lastName}`,
+              picture: userData.profileImage,
+              titra_no: userData.phoneNumber,
+              unreadCount: 0,
+              lastMessage: '',
+              date: '',
+              msgStatus: 'delivered',
+              senderId: '',
+              msgType: 'text',
+              fileName: '',
+              total: '',
+              __isPreview: true,
+            };
+
+            setData([previewRoom]);
           }
         } catch (err) {
-          console.log('Search failed:', err);
+          console.log('❌ Search failed:', err);
         }
       }
     }, 500);
 
     return () => clearTimeout(timer);
-  }, [deferredQuery, backupData, user, db]);
+  }, [deferredQuery, backupData, user]);
 
   /* ================= ANIMATIONS ================= */
-
   const toggleSearch = open => {
     if (open) setShowSearch(true);
 

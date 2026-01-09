@@ -25,19 +25,21 @@ class WSService {
   }
 
   connect() {
-    if (this.socket?.connected) return;
+    if (this.socket) return;
 
-    // 1. Initialize with built-in reconnection logic
     this.socket = io(SERVER_URL, this._socketConfig);
 
-    // 2. Setup Lifecycle Listeners
-    this._setupLifecycleEvents();
+    if (!this.socket) return; // safety
 
-    // 3. Re-register any global listeners stored in the Map
+    this._setupLifecycleEvents();
     this._restoreListeners();
   }
 
   _setupLifecycleEvents() {
+    if (!this.socket) return; // FIX: socket may be null
+
+    this.socket.removeAllListeners(); // FIX: avoid duplicate listeners
+
     this.socket.on('connect', () => {
       console.log('🚀 Connected:', this.socket.id);
     });
@@ -65,20 +67,25 @@ class WSService {
 
   // Send data - ensures connection exists
   emit(event, data) {
-    if (!this.socket?.connected) {
-      console.warn(
-        `Attempted to emit "${event}" while disconnected. Reconnecting...`,
-      );
+    if (!this.socket) {
       this.connect();
+    }
+
+    if (!this.socket?.connected) {
+      console.warn(`Emit skipped (not connected): ${event}`);
       return;
     }
+
     this.socket.emit(event, data);
   }
 
   // Listen to events - stores callback to persist through socket recreations
   on(event, callback) {
     this.listeners.set(event, callback);
-    this.socket?.on(event, callback);
+
+    if (this.socket) {
+      this.socket.on(event, callback);
+    }
   }
 
   // Stop listening
@@ -97,6 +104,8 @@ class WSService {
   }
 
   _restoreListeners() {
+    if (!this.socket) return; // 🔑 FIX: socket may be null
+
     this.listeners.forEach((callback, event) => {
       this.socket.on(event, callback);
     });

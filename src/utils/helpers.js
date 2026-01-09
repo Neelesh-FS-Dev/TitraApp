@@ -1,11 +1,6 @@
 import { Alert, Platform, Share } from 'react-native';
-import { storage, Token_KEY, User_KEY } from '@src/utills/storage';
-import { API } from '@src/services/Api';
-import { aws_options } from '@src/constants/Config';
 import { RNS3 } from 'react-native-aws3';
-import { logoutCleanup } from '@src/constants/logoutCleanup';
 import { v4 as uuidv4 } from 'uuid';
-import { NavigationService } from '@src/navigation/NavigationService';
 import {
   getDB,
   updateContactPicture,
@@ -13,6 +8,11 @@ import {
   deleteMessages,
   flushDatabase,
 } from '../database/db';
+import { API } from '../services/Api';
+import { logoutCleanup } from '../constants/logoutCleanup';
+import { storage, Token_KEY, User_KEY } from './storage';
+import NavigationService from '@src/navigation/NavigationService';
+import { aws_options } from '../constants/Config';
 
 // Constants
 const COLORS = [
@@ -197,6 +197,23 @@ class Helper {
     return Object.entries(grouped)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([title, data]) => ({ title, data }));
+  };
+  createRoomObject = (roomId, message, user) => {
+    const { senderId, senderName, senderAvatar } = message;
+
+    return {
+      roomId,
+      my_Id: user?._id || '',
+      friend_id: senderId || message.receiverId || '',
+      my_name: user?.fullName || '',
+      friend_name: senderName || 'Unknown User',
+      picture:
+        senderAvatar ||
+        'https://cdn-icons-png.flaticon.com/512/6858/6858504.png',
+      titra_no: this.formatPhoneNumber(
+        message.titra_no || message.phoneNumber || '',
+      ),
+    };
   };
 
   updateGroupContacts = async (contacts, savedContacts, db) => {

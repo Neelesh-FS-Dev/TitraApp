@@ -45,8 +45,9 @@
 	<string>We need local network access for WebRTC connections</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string/>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>We need microphone access for audio and video calls</string>
+<key>NSMicrophoneUsageDescription</key>
+<string>This app needs microphone access to record audio messages.</string>
+
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

@@ -20,7 +20,9 @@
     "src/screens/chatTwo/components/ProfileView.js",
     "src/screens/chatTwo/components/MessagesList.js",
     "src/hooks/useImage.js",
-    "src/screens/chatTwo/components/ReactionContainer.js"
-, "src/hooks/useColorScheme.js"  ],
+    "src/screens/chatTwo/components/ReactionContainer.js",
+    "src/hooks/useColorScheme.js",
+    "src/screens/chatTwo/components/CustomChatFooter.js"
+  ],
   "exclude": ["**/node_modules", "**/Pods"]
 }

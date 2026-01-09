@@ -23,7 +23,7 @@
     "ios:release": "react-native run-ios --configuration Release",
     "adb:reverse": "adb reverse tcp:8081 tcp:8081",
     "doctor": "react-native doctor",
-    "clean:full": "rm -rf node_modules ios/Pods ios/Podfile.lock yarn.lock && yarn install && cd ios && pod install && cd .."
+    "clean:full": "rm -rf node_modules ios/Pods ios/Podfile.lock yarn.lock && yarn install"
   },
   "dependencies": {
     "@likashefqet/react-native-image-zoom": "^4.3.0",
@@ -61,7 +61,8 @@
     "react-native-keyboard-aware-scroll-view": "^0.9.5",
     "react-native-keyboard-controller": "^1.20.3",
     "react-native-mask-input": "^1.2.3",
-    "react-native-nitro-modules": "^0.32.0",
+    "react-native-nitro-modules": "^0.32.1",
+    "react-native-nitro-sound": "^0.2.10",
     "react-native-nitro-sqlite": "^9.2.2",
     "react-native-permissions": "^5.4.4",
     "react-native-reanimated": "^4.2.1",

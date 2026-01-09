@@ -1,11 +1,11 @@
-import { useTranslation } from 'react-i18next';
+import { I18nManager } from 'react-native';
 
 const RTL_LANGS = ['ar', 'he', 'fa', 'ur'];
 
 const useIsRTL = () => {
-  const { i18n, t } = useTranslation();
-  const lang = i18n.language || 'en';
-  const isRTL = RTL_LANGS.includes(lang.split('-')[0]);
+  const isRTL = I18nManager.isRTL;
+
+  const t = key => key; // safe fallback
 
   return { isRTL, t };
 };

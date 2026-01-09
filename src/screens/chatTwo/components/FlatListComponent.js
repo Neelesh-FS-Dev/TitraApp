@@ -29,6 +29,7 @@ import {
 const { width } = Dimensions.get('screen');
 
 const FlatListComponent = ({ chatData, myId }) => {
+  console.log(chatData, 'sdavfcghjdesvah');
   const { colors } = useCustomTheme();
   const { user } = useAppSelector(state => state.auth);
   const { theme } = useAppSelector(state => state.theme);
@@ -164,8 +165,7 @@ const FlatListComponent = ({ chatData, myId }) => {
           ? formatDistanceToNow(new Date(item.date), { addSuffix: true })
           : '';
 
-      const friendName =
-        item.friend_name === '' ? item.titra_no : item.friend_name;
+      const friendName = item.fullName || item.titra_no || 'User';
 
       return (
         <TouchableOpacity onPress={handleNavigation(item)}>
@@ -208,7 +208,16 @@ const FlatListComponent = ({ chatData, myId }) => {
                 {item.senderId === myId &&
                   item.msgType !== 'call' &&
                   checkMessageStatus(item)}
-                {getLastMessage(item)}
+                {item.msgType ? (
+                  getLastMessage(item)
+                ) : (
+                  <Text
+                    style={[styles.lastMessage, { color: colors.BlackA }]}
+                    numberOfLines={1}
+                  >
+                    No messages yet
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -239,7 +248,7 @@ const FlatListComponent = ({ chatData, myId }) => {
       <FlatList
         data={chatData}
         renderItem={renderItem}
-        keyExtractor={item => item.titra_no}
+        keyExtractor={item => item.roomId}
         contentContainerStyle={[
           styles.flatListContent,
           !chatData?.length && styles.emptyListContent,

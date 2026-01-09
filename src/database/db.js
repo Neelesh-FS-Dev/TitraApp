@@ -22,7 +22,7 @@ const TABLE_SCHEMAS = {
       my_name TEXT,
       friend_name TEXT,
       picture TEXT,
-      titra_no TEXT UNIQUE
+      titra_no TEXT
     )
   `,
   messages: `
@@ -218,6 +218,8 @@ export const getAllContacts = async () => {
 
 // Rooms
 export const createRoom = async room => {
+  if (room.__isPreview) return; // 🔑 IMPORTANT
+
   const db = getDB();
   await db.execute(
     'INSERT INTO tblRoom (roomId, my_Id, friend_id, my_name, friend_name, picture, titra_no) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -339,8 +341,16 @@ export const readMessages = async (roomId = null) => {
       ? 'SELECT * FROM tblMessages WHERE roomId = ? ORDER BY createdAt DESC'
       : 'SELECT * FROM tblMessages ORDER BY createdAt DESC';
 
-    const result = await db.execute(query, roomId ? [roomId] : []);
-    const messages = result.rows?._array || [];
+    const result = roomId
+      ? await db.execute(query, [roomId])
+      : await db.execute(query);
+
+    if (!result || !result.rows) {
+      console.warn('No messages found or database error');
+      return [];
+    }
+
+    const messages = result.rows._array || [];
 
     return messages.map(row => ({
       ...row,
@@ -349,6 +359,20 @@ export const readMessages = async (roomId = null) => {
     }));
   } catch (error) {
     console.error('Read messages error:', error);
+
+    // Check if database needs to be reinitialized
+    if (
+      error.message.includes('std::runtime_error') ||
+      error.message.includes('NitroSQLite')
+    ) {
+      console.log('Attempting to reinitialize database...');
+      try {
+        await initDB(); // Reinitialize database
+      } catch (reinitError) {
+        console.error('Failed to reinitialize database:', reinitError);
+      }
+    }
+
     return [];
   }
 };
@@ -553,18 +577,15 @@ export const fixDatabaseForeignKeys = async () => {
     const missingRooms = orphanedResult.rows?._array || [];
     for (const room of missingRooms) {
       try {
-        await db.execute(
-          'INSERT OR IGNORE INTO tblRoom (roomId, my_Id, friend_id, my_name, friend_name, picture, titra_no) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [
-            room.roomId,
-            'unknown',
-            'unknown',
-            'Unknown',
-            'Unknown',
-            '',
-            `placeholder_${Date.now()}`,
-          ],
-        );
+        await db.execute('DELETE FROM tblMessages WHERE roomId = ?', [
+          room.roomId,
+          'unknown',
+          'unknown',
+          'Unknown',
+          'Unknown',
+          '',
+          `placeholder_${Date.now()}`,
+        ]);
       } catch (error) {
         console.warn('Placeholder room creation failed:', error.message);
       }
@@ -608,6 +629,25 @@ export const checkDatabaseIntegrity = async () => {
   } catch (error) {
     console.error('Integrity check error:', error);
     return false;
+  }
+};
+export const createRoomIfNotExists = async (roomId, msg) => {
+  const db = getDB();
+
+  const res = await db.execute('SELECT roomId FROM tblRoom WHERE roomId = ?', [
+    roomId,
+  ]);
+
+  if (res.rows.length === 0) {
+    await createRoom({
+      roomId,
+      my_Id: msg.receiverId,
+      friend_id: msg.senderId,
+      my_name: 'Unknown',
+      friend_name: 'Unknown',
+      picture: msg.senderAvatar || '',
+      titra_no: `auto_${Date.now()}`,
+    });
   }
 };
 
