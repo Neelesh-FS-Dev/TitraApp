@@ -4,6 +4,9 @@ import { useNavigation } from '@react-navigation/native';
 import useCustomTheme from '../../../hooks/useCustomTheme';
 import { useAppSelector } from '../../../redux/store/hooks';
 import { images } from '../../../assets/images';
+import FastImage from 'react-native-fast-image';
+import { strings } from '../../../constants';
+import helper from '../../../utils/helpers';
 
 const ProfileView = ({ chatData, isOnline, isTyping }) => {
   const navigation = useNavigation();
@@ -81,7 +84,7 @@ const ProfileView = ({ chatData, isOnline, isTyping }) => {
             });
           }}
         >
-          <images.CallVideo width={23} height={23} />
+          <Image source={images.CallVideo} style={{ width: 23, height: 23 }} />
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -98,7 +101,7 @@ const ProfileView = ({ chatData, isOnline, isTyping }) => {
             });
           }}
         >
-          <images.CallAudio width={20} height={20} />
+          <Image source={images.CallAudio} style={{ width: 20, height: 20 }} />
         </TouchableOpacity>
       </View>
     </View>

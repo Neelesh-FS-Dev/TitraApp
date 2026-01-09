@@ -30,7 +30,10 @@ import AppStateManager from './src/services/appStateManager';
 // UI / Utils
 import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
 import { SnackbarProvider } from './src/utils/SnackbarProvider';
-import { ColorSchemeProvider, useColorScheme } from './src/hooks/useColorScheme';
+import {
+  ColorSchemeProvider,
+  useColorScheme,
+} from './src/hooks/useColorScheme';
 import { lightTheme, darkTheme } from './src/theme/Theme';
 import LoadingScreen from './src/components/LoadingScreen';
 
@@ -44,8 +47,8 @@ LogBox.ignoreLogs([
 
 const App = () => {
   const [isInitialized, setIsInitialized] = useState(false);
-const { colorScheme } = useColorScheme();
- const theme = colorScheme === 'dark' ? darkTheme : lightTheme;
+  const { colorScheme } = useColorScheme();
+  const theme = colorScheme === 'dark' ? darkTheme : lightTheme;
   const [initializationError, setInitializationError] = useState(null);
 
   useEffect(() => {
@@ -61,8 +64,8 @@ const { colorScheme } = useColorScheme();
       console.log('🚀 Initializing App...');
 
       /* =======================
-         DATABASE (Nitro SQLite)
-      ======================= */
+    DATABASE (Nitro SQLite)
+    ======================= */
       console.log('📦 Initializing database...');
       const db = await Database.initDB();
       console.log('✅ Database initialized');
@@ -75,15 +78,20 @@ const { colorScheme } = useColorScheme();
       await Database.createIndexes(db);
       console.log('✅ Database indexes created');
 
-      // Verify database connection
+      // Verify database connection - FIXED VERSION
       try {
-        const tables = await db.execute(
+        const results = await db.execute(
           `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
         );
-        console.log(
-          '📦 Database tables:',
-          tables.rows._array.map(t => t.name),
-        );
+
+        // Correct way to access Nitro SQLite results
+        const rows = results[0]?.rows ?? [];
+        const tableNames = [];
+        for (let i = 0; i < rows.length; i++) {
+          tableNames.push(rows.item(i).name);
+        }
+
+        console.log('📦 Database tables:', tableNames);
       } catch (dbError) {
         console.log(
           '⚠️ Could not list tables (expected on first run):',
@@ -92,14 +100,14 @@ const { colorScheme } = useColorScheme();
       }
 
       /* =======================
-         NETWORK MONITOR
-      ======================= */
+    NETWORK MONITOR
+    ======================= */
       NetworkService.initialize();
       console.log('✅ Network service initialized');
 
       /* =======================
-         APP STATE MANAGER
-      ======================= */
+    APP STATE MANAGER
+    ======================= */
       AppStateManager.initialize();
       console.log('✅ AppState manager initialized');
 
@@ -145,16 +153,15 @@ const { colorScheme } = useColorScheme();
             <AuthProvider>
               <SocketProvider>
                 <CallProvider>
-                      <ColorSchemeProvider>
-                <NavigationContainer theme={theme}
-                >
+                  <ColorSchemeProvider>
+                    <NavigationContainer theme={theme}>
                       <SnackbarProvider>
                         <AppNavigator />
                         <IncomingCallOverlay />
                       </SnackbarProvider>
-                </NavigationContainer>
-                    </ColorSchemeProvider>
-                  </CallProvider>
+                    </NavigationContainer>
+                  </ColorSchemeProvider>
+                </CallProvider>
               </SocketProvider>
             </AuthProvider>
           </PersistGate>

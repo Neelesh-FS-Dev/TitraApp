@@ -28,6 +28,7 @@ import {
   createRoom,
   getAllRooms,
   getDB,
+  initDB,
   readMessages,
 } from '../../database/db';
 import socketServices from '../../services/socketService';
@@ -241,22 +242,44 @@ const ChatList = () => {
   const fetchAllRooms = async () => {
     try {
       const fetchedAllRooms = await getAllRooms(db);
+      console.log('Fetched rooms count:', fetchedAllRooms?.length);
+
       if (fetchedAllRooms?.length > 0) {
         const messages = await readMessages(db);
+        console.log('Fetched messages count:', messages?.length);
+
         const allRooms = await helper.groupRoomData(
           contacts,
           fetchedAllRooms,
           messages,
           user?._id || '',
         );
+
+        console.log('Processed rooms:', allRooms?.length);
         setData(allRooms);
         setBackupData(allRooms);
+      } else {
+        console.log('No rooms found in database');
+        setData([]);
+        setBackupData([]);
       }
     } catch (error) {
-      console.error('error while Reading Rooms :', error);
+      console.error('Error while Reading Rooms:', error);
     }
   };
+  useEffect(() => {
+    // Initialize database on component mount
+    const initialize = async () => {
+      try {
+        await initDB();
+        console.log('Database initialized on mount');
+      } catch (error) {
+        console.error('Failed to initialize database on mount:', error);
+      }
+    };
 
+    initialize();
+  }, []);
   // Connect socket
   const connectSocket = async () => {
     try {

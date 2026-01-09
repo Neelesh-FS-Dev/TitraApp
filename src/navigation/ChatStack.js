@@ -15,7 +15,7 @@ const ChatStack = () => {
       }}
     >
       <Stack.Screen name="ChatListScreen" component={ChatListScreen} />
-      <Stack.Screen name="AddContact" component={ChatScreen} />
+      <Stack.Screen name="ChatScreen" component={ChatScreen} />
     </Stack.Navigator>
   );
 };

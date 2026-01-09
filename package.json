@@ -22,13 +22,15 @@
     "ios:simulator": "react-native run-ios --simulator='iPhone 15'",
     "ios:release": "react-native run-ios --configuration Release",
     "adb:reverse": "adb reverse tcp:8081 tcp:8081",
-    "doctor": "react-native doctor"
+    "doctor": "react-native doctor",
+    "clean:full": "rm -rf node_modules ios/Pods ios/Podfile.lock yarn.lock && yarn install && cd ios && pod install && cd .."
   },
   "dependencies": {
     "@likashefqet/react-native-image-zoom": "^4.3.0",
     "@notifee/react-native": "^9.1.8",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-clipboard/clipboard": "^1.16.3",
+    "@react-native-community/blur": "^4.4.1",
     "@react-native-community/netinfo": "^11.4.1",
     "@react-native-documents/picker": "^12.0.0",
     "@react-native-firebase/app": "^23.7.0",

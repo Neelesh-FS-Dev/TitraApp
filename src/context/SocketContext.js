@@ -1,31 +1,26 @@
+// src/context/SocketContext.js
 import React, {
   createContext,
   useContext,
   useEffect,
   useCallback,
-  useRef,
   useState,
 } from 'react';
 import { AppState, Alert } from 'react-native';
 
-import WebSocketService from '../api/websocket';
-import { WS_SERVER_URL } from '../config/constants';
+import WSService from '../api/websocket';
 import { useAuth } from './AuthContext';
 import MessagingService from '../services/messaging';
 
 const SocketContext = createContext(null);
-
 export const useSocket = () => useContext(SocketContext);
 
 export const SocketProvider = ({ children }) => {
   const { user } = useAuth();
-
   const [isConnected, setIsConnected] = useState(false);
   const [lastMessageEvent, setLastMessageEvent] = useState(null);
 
-  const handlersRegistered = useRef(false);
-
-  /* ================= HANDLERS ================= */
+  /* ================= MESSAGE HANDLERS ================= */
 
   const handleMessage = useCallback(async signal => {
     const normalized = {
@@ -40,7 +35,6 @@ export const SocketProvider = ({ children }) => {
 
   const handleMessageAck = useCallback(async signal => {
     const { localId, messageId } = signal.data;
-
     await MessagingService.applyServerAck({ localId, messageId });
 
     setLastMessageEvent({
@@ -54,112 +48,75 @@ export const SocketProvider = ({ children }) => {
     setLastMessageEvent(signal);
   }, []);
 
-  const handleCallOffer = useCallback(signal => {
-    // Forward to CallContext
-  }, []);
-
-  const handleCallAnswer = useCallback(signal => {
-    // Apply SDP answer
-  }, []);
-
-  const handleIceCandidate = useCallback(signal => {
-    // Add ICE candidate
-  }, []);
-
-  const handleCallEnd = useCallback(signal => {
-    // Cleanup call state
-  }, []);
-
-  /* ================= REGISTER ================= */
-
-  const registerHandlers = useCallback(() => {
-    if (handlersRegistered.current) return;
-
-    WebSocketService.registerHandler('message', handleMessage);
-    WebSocketService.registerHandler('message_ack', handleMessageAck);
-    WebSocketService.registerHandler('typing', handleTyping);
-    WebSocketService.registerHandler('call_offer', handleCallOffer);
-    WebSocketService.registerHandler('call_answer', handleCallAnswer);
-    WebSocketService.registerHandler('call_ice_candidate', handleIceCandidate);
-    WebSocketService.registerHandler('call_end', handleCallEnd);
-
-    handlersRegistered.current = true;
-  }, [
-    handleMessage,
-    handleMessageAck,
-    handleTyping,
-    handleCallOffer,
-    handleCallAnswer,
-    handleIceCandidate,
-    handleCallEnd,
-  ]);
-
-  /* ================= CONNECT ================= */
-
-  const connect = useCallback(() => {
-    if (!user) return;
-
-    WebSocketService.connect(
-      WS_SERVER_URL,
-      () => {
-        setIsConnected(true);
-        WebSocketService.identify(user.userId, user.name);
-        registerHandlers();
-      },
-      () => setIsConnected(false),
-      () => setIsConnected(false),
-    );
-  }, [user, registerHandlers]);
+  /* ================= CONNECT ON LOGIN ================= */
 
   useEffect(() => {
-    if (user) connect();
-    return () => WebSocketService.disconnect();
-  }, [user, connect]);
+    if (!user) return;
+
+    WSService.connect();
+
+    WSService.on('connect', () => setIsConnected(true));
+    WSService.on('disconnect', () => setIsConnected(false));
+
+    WSService.on('message', handleMessage);
+    WSService.on('message_ack', handleMessageAck);
+    WSService.on('typing', handleTyping);
+
+    return () => {
+      WSService.off('message', handleMessage);
+      WSService.off('message_ack', handleMessageAck);
+      WSService.off('typing', handleTyping);
+    };
+  }, [user, handleMessage, handleMessageAck, handleTyping]);
 
   /* ================= APP STATE ================= */
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
-      if (state === 'active' && user && !isConnected) {
-        connect();
+      if (state === 'active' && user && !WSService.isConnected()) {
+        WSService.connect();
       }
     });
 
     return () => sub.remove();
-  }, [user, isConnected, connect]);
+  }, [user]);
 
   /* ================= PUBLIC API ================= */
 
-  const sendMessage = useCallback(
-    (receiverId, content) => {
-      if (!isConnected) return false;
-      WebSocketService.sendMessage(receiverId, content);
-      return true;
-    },
-    [isConnected],
-  );
+  const sendMessage = useCallback((receiverId, content) => {
+    if (!WSService.isConnected()) return false;
 
-  const sendTyping = useCallback(
-    (receiverId, isTyping) => {
-      if (isConnected) {
-        WebSocketService.sendTyping(receiverId, isTyping);
-      }
-    },
-    [isConnected],
-  );
+    WSService.emit('message', {
+      receiverId,
+      content,
+    });
 
-  const sendCallOffer = useCallback(
-    (receiverId, offer, type) => {
-      if (!isConnected) {
-        Alert.alert('Offline', 'You must be online to place a call');
-        return false;
-      }
+    return true;
+  }, []);
 
-      WebSocketService.sendCallOffer(receiverId, offer, type);
-      return true;
-    },
-    [isConnected],
-  );
+  const sendTyping = useCallback((receiverId, isTyping) => {
+    if (!WSService.isConnected()) return;
+
+    WSService.emit('typing', {
+      receiverId,
+      isTyping,
+    });
+  }, []);
+
+  const sendCallOffer = useCallback((receiverId, offer, type) => {
+    if (!WSService.isConnected()) {
+      Alert.alert('Offline', 'You must be online to place a call');
+      return false;
+    }
+
+    WSService.emit('call_offer', {
+      receiverId,
+      offer,
+      type,
+    });
+
+    return true;
+  }, []);
 
   return (
     <SocketContext.Provider
@@ -169,10 +126,10 @@ export const SocketProvider = ({ children }) => {
         sendMessage,
         sendTyping,
         sendCallOffer,
-        sendIceCandidate:
-          WebSocketService.sendIceCandidate.bind(WebSocketService),
-        endCall: WebSocketService.sendCallEnd.bind(WebSocketService),
-        reconnect: connect,
+        sendIceCandidate: payload =>
+          WSService.emit('call_ice_candidate', payload),
+        endCall: payload => WSService.emit('call_end', payload),
+        reconnect: () => WSService.connect(),
       }}
     >
       {children}
