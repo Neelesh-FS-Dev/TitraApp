@@ -1,9 +1,10 @@
 import 'react-native-get-random-values';
 import React, { useEffect, useState, useMemo } from 'react';
-import { StatusBar, LogBox, View } from 'react-native';
+import { StatusBar, LogBox } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
+import messaging from '@react-native-firebase/messaging';
 
 // State & Data
 import { Provider as ReduxProvider } from 'react-redux';
@@ -29,16 +30,21 @@ import LoadingScreen from './src/components/LoadingScreen';
 import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
 import { lightTheme, darkTheme } from './src/theme/Theme';
 
+// 🔔 Notifications
+import {
+  onMessageReceived,
+  showAndroidIncomingCallNotification,
+} from './src/fcm/Notifications';
+
 LogBox.ignoreLogs([
   'Require cycle:',
   'Non-serializable values were found in the navigation state',
 ]);
 
-/**
- * 1. COMPONENT COMPOSITION
- * We separate the Providers into a wrapper to keep App.js clean
- * and prevent unnecessary re-renders of the entire tree.
- */
+/* -------------------------------------------------------------------------- */
+/*                               PROVIDERS                                    */
+/* -------------------------------------------------------------------------- */
+
 const AppProviders = ({ children }) => {
   const { colorScheme } = useColorScheme();
   const theme = useMemo(
@@ -69,17 +75,19 @@ const AppProviders = ({ children }) => {
   );
 };
 
+/* -------------------------------------------------------------------------- */
+/*                                   APP                                      */
+/* -------------------------------------------------------------------------- */
+
 const App = () => {
   const [bootstrapped, setBootstrapped] = useState(false);
 
   useEffect(() => {
     const init = async () => {
       try {
-        // Parallel initialization of non-dependent services
         NetworkService.initialize();
         AppStateManager.initialize();
 
-        // Sequential DB Setup
         const db = await Database.initDB();
         await Database.createTables(db);
         await Database.createIndexes(db);
@@ -100,6 +108,26 @@ const App = () => {
     };
   }, []);
 
+  /* -------------------- FOREGROUND FCM -------------------- */
+  useEffect(() => {
+    const unsubscribe = messaging().onMessage(async remoteMessage => {
+      if (!remoteMessage?.data) return;
+
+      const data =
+        typeof remoteMessage.data === 'string'
+          ? JSON.parse(remoteMessage.data)
+          : remoteMessage.data;
+
+      if (data.notificationType === 'call') {
+        showAndroidIncomingCallNotification(data);
+      } else {
+        onMessageReceived(remoteMessage);
+      }
+    });
+
+    return unsubscribe;
+  }, []);
+
   if (!bootstrapped) {
     return <LoadingScreen message="Initializing services..." />;
   }
@@ -108,11 +136,7 @@ const App = () => {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <ColorSchemeProvider>
-          <StatusBar
-            barStyle="dark-content"
-            backgroundColor="transparent"
-            translucent
-          />
+          <StatusBar translucent backgroundColor="transparent" />
           <AppProviders>
             <AppNavigator />
           </AppProviders>

@@ -1,203 +1,193 @@
+import { Platform, PermissionsAndroid } from "react-native";
 import notifee, {
   AndroidImportance,
   AndroidVisibility,
 } from "@notifee/react-native";
-import { Platform, PermissionsAndroid } from "react-native";
-import {
-  requestPermission,
-  getToken,
-  AuthorizationStatus,
+import messaging, {
   FirebaseMessagingTypes,
+  AuthorizationStatus,
 } from "@react-native-firebase/messaging";
 import RNNotificationCall from "react-native-full-screen-notification-incoming-call";
-
 import InCallManager from "react-native-incall-manager";
-import { messaging } from "../constants/Config";
+
 import { strings } from "../constants";
-import { Contact_KEY, storage, User_KEY } from "../utils/storage";
+import {
+  Contact_KEY,
+  User_KEY,
+  Call_KEY,
+  storage,
+} from "../utils/storage";
+import NavigationService from "../navigation/NavigationService";
+
+/* -------------------------------------------------------------------------- */
+/*                         FCM TOKEN + PERMISSIONS                             */
+/* -------------------------------------------------------------------------- */
+
 export const requestPermissionAndGetToken = async (): Promise<string> => {
   try {
-    if (Platform.OS === "android" && Platform.Version >= 33) {
-      const granted = await PermissionsAndroid.request(
-        "android.permission.POST_NOTIFICATIONS"
-      );
-      if (granted === PermissionsAndroid.RESULTS.GRANTED) {
-        const token = await getToken(messaging);
-        return token;
-      } else {
-        console.log("Notification permission denied");
-        return "";
+    // 🔴 REQUIRED (fixes messaging/unregistered)
+    if (!messaging().isDeviceRegisteredForRemoteMessages) {
+      await messaging().registerDeviceForRemoteMessages();
+    }
+
+    /* ----------------------------- ANDROID -------------------------------- */
+    if (Platform.OS === "android") {
+      if (Platform.Version >= 33) {
+        const granted = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+        );
+
+        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+          console.log("Notification permission denied");
+          return "";
+        }
       }
-    } else if (Platform.OS === "android") {
-      const token = await getToken(messaging);
-      return token;
-    } else if (Platform.OS === "ios") {
-      const authStatus = await requestPermission(messaging);
+
+      return await messaging().getToken();
+    }
+
+    /* ------------------------------- IOS ---------------------------------- */
+    if (Platform.OS === "ios") {
+      const authStatus = await messaging().requestPermission();
       const enabled =
         authStatus === AuthorizationStatus.AUTHORIZED ||
         authStatus === AuthorizationStatus.PROVISIONAL;
 
       if (enabled) {
-        const token = await getToken(messaging);
-        return token;
+        return await messaging().getToken();
       }
-      return "";
     }
+
     return "";
   } catch (error) {
-    console.error("Permission request error:", error);
+    console.error("FCM Token Error:", error);
     return "";
   }
 };
+
+/* -------------------------------------------------------------------------- */
+/*                          NORMAL PUSH NOTIFICATIONS                          */
+/* -------------------------------------------------------------------------- */
 
 export async function onMessageReceived(
   message: FirebaseMessagingTypes.RemoteMessage
 ) {
   try {
     await notifee.requestPermission();
+
     const channelId = await notifee.createChannel({
       id: "titraApp",
-      name: "titraApp Channel",
+      name: "Titra Notifications",
+      importance: AndroidImportance.HIGH,
     });
-    if (
-      message?.notification?.title != "" &&
-      message?.notification?.title != null &&
-      message?.notification?.title != undefined
-    ) {
-      await notifee.displayNotification({
-        title: message?.notification?.title ?? "No Title",
-        body: message?.notification?.body ?? "No Body",
-        android: {
-          channelId,
-          pressAction: {
-            id: "default",
-          },
-          importance: AndroidImportance.HIGH,
-          visibility: AndroidVisibility.PUBLIC,
-          sound: "default",
-        },
-        data: {
-          screen: message?.data?.screen ?? "",
-          notificationType: message?.data?.notificationType ?? "",
-          params: message?.data?.params ?? {},
-        },
-      });
-    }
+
+    if (!message?.notification?.title) return;
+
+    await notifee.displayNotification({
+      title: message.notification.title,
+      body: message.notification.body ?? "",
+      android: {
+        channelId,
+        pressAction: { id: "default" },
+        importance: AndroidImportance.HIGH,
+        visibility: AndroidVisibility.PUBLIC,
+      },
+      data: message.data,
+    });
   } catch (error) {
-    console.log("Error while Displaying ", error);
+    console.log("Notification display error:", error);
   }
 }
 
-export const isCallSoundEnabledAndWhich = async (user) => {
-  console.log("All Fetched", user?.callNotification);
-  console.log("All Fetched", user?.callSound);
-  if (user?.callNotification) {
-    if (user?.callSound === "Ring bell") {
+/* -------------------------------------------------------------------------- */
+/*                     CALL SOUND / CHANNEL RESOLVER                           */
+/* -------------------------------------------------------------------------- */
+
+export const resolveCallSound = async (user: any) => {
+  if (!user?.callNotification) {
+    return { channel: "Incoming_call", sound: "" };
+  }
+
+  switch (user?.callSound) {
+    case "Ring bell":
       return { channel: "Incoming_call", sound: "ring_bell" };
-    } else if (user?.callSound === "Ring bell 1") {
+    case "Ring bell 1":
       return { channel: "Incoming_call1", sound: "ring_bell2" };
-    } else if (user?.callSound === "Ring bell 2") {
+    case "Ring bell 2":
       return { channel: "Incoming_call2", sound: "incallmanager_ringtone" };
-    } else {
-      return { channel: "Incoming_callllll", sound: "" };
-    }
-  } else {
-    return { channel: "Incoming_callllll", sound: "" };
+    default:
+      return { channel: "Incoming_call", sound: "" };
   }
 };
 
-export const showAndroidIncomingCallNotification = async (data) => {
+/* -------------------------------------------------------------------------- */
+/*                   ANDROID FULL-SCREEN INCOMING CALL                         */
+/* -------------------------------------------------------------------------- */
+
+export const showAndroidIncomingCallNotification = async (data: any) => {
   try {
-    console.log("Reached Here Boss");
-    console.log("Reached Here Boss");
-    console.log("Reached Here Boss");
-    console.log("Reached Here Boss");
-    console.log("Reached Here Boss");
-    console.log("Reached Here Boss");
     const contactData = await storage.getItem(Contact_KEY);
-    const fetchedContacts = contactData ? JSON.parse(contactData) : null;
-    // const db = getDB();
-    // const fetchedContacts = await getAllContacts(db);
-    const callingUserData = fetchedContacts?.find(
-      (item) => item?.phoneNumber === data?.titra_no
+    const contacts = contactData ? JSON.parse(contactData) : [];
+
+    const callingUser = contacts.find(
+      (item: any) => item?.phoneNumber === data?.titra_no
     );
+
     const userData = await storage.getItem(User_KEY);
     const user = userData ? JSON.parse(userData) : null;
-    const soundData = await isCallSoundEnabledAndWhich(user);
-    // InCallManager.startRingtone('_BUNDLE_', [500, 500, 500], 'default', 23);
+
+    const soundConfig = await resolveCallSound(user);
+
     RNNotificationCall.displayNotification(
-      "22221a97-8eb4-4ac2-b2cf-0a3c0b9100ad",
-      callingUserData ? callingUserData?.image : data?.picture,
+      data?.callId || "incoming-call",
+      callingUser?.image || data?.picture,
       30000,
       {
-        // Incoming_call|Incoming_call1|Incoming_call2
-        channelId: soundData?.channel || "",
+        channelId: soundConfig.channel,
         channelName: "Incoming Calls",
         notificationIcon: "ic_launcher",
-        notificationTitle: callingUserData
-          ? callingUserData?.firstName + " " + callingUserData?.lastName
+        notificationTitle: callingUser
+          ? `${callingUser.firstName} ${callingUser.lastName}`
           : data?.titra_no,
         notificationBody:
-          data?.callType == "video" ? "Incoming video call" : "Incoming call",
+          data?.callType === "video"
+            ? "Incoming video call"
+            : "Incoming call",
         answerText: "Answer",
         declineText: "Decline",
+        isVideo: data?.callType === "video",
+        notificationSound: soundConfig.sound,
         notificationColor: "colorAccent",
-        isVideo: data?.callType == "video" ? true : false,
-        notificationSound: soundData?.sound || "",
-        // ring_bell|ring_bell2|incallmanager_ringtone
       }
     );
 
+    /* ---------------------------- ANSWER ---------------------------------- */
     RNNotificationCall.addEventListener("answer", async () => {
       InCallManager.stopRingtone();
       InCallManager.start();
       RNNotificationCall.backToApp();
+
       const callObj = {
         callId: data?.callId,
         callType: data?.callType,
-        date: "",
         friend_id: data?.senderId,
-        friend_name: "",
-        from: false,
-        lastMessage: "",
-        msgStatus: "",
-        my_Id: data?.friend_id,
-        my_name: data?.friend_name,
-        picture: data?.picture,
-        roomId: "",
-        senderId: data?.senderId,
         titra_no: data?.titra_no,
-        unreadCount: 0,
+        picture: data?.picture,
       };
-      storage.setItem(Call_KEY, JSON.stringify(callObj));
+
+      await storage.setItem(Call_KEY, JSON.stringify(callObj));
+
       NavigationService.navigate(strings.ActiveCallScreen, {
         chatData: callObj,
       });
     });
 
+    /* ----------------------------- DECLINE -------------------------------- */
     RNNotificationCall.addEventListener("endCall", async () => {
-      try {
-        InCallManager.stopRingtone();
-        InCallManager.stop();
-        if (socketServices?.socket && socketServices?.socket?.connected) {
-          socketServices.emit("CallEndedByReceiver", data);
-        } else {
-          await API.callTerminate_Notification({
-            call: data,
-            notificationType: "CallEndedByReceiver",
-          });
-        }
-      } catch (error) {
-        console.log(
-          "Here is error while sending CallEndedByReceiver event ",
-          error
-        );
-      }
+      InCallManager.stopRingtone();
+      InCallManager.stop();
     });
   } catch (error) {
-    console.log(
-      "Error in Displaying Android Incoming Call on Active State",
-      error
-    );
+    console.log("Incoming call error:", error);
   }
 };
