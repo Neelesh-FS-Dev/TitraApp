@@ -62,7 +62,6 @@ import {
   updateMessageReaction,
   updateVideoMessage,
 } from '../../database/db';
-import WSService from '../../api/websocket';
 
 const MSG_STATUS = ['pending', 'sent', 'delivered', 'seen'];
 const DOC_TYPES = [
@@ -82,12 +81,10 @@ const ChatScreen = () => {
   const navigation = useNavigation();
   const { user } = useAppSelector(state => state.auth);
 
-  // ✅ SOCKET CONTEXT
   const { emitEvent, lastMessage, isConnected } = useSocket();
 
   const chatData = route.params?.chatData;
   const appStateRef = useRef(AppState.currentState);
-  const joinedRoomRef = useRef(false);
 
   // STATE
   const [isOnline, setIsOnline] = useState(false);
@@ -126,30 +123,9 @@ const ChatScreen = () => {
     [chatData],
   );
   useEffect(() => {
-    // Reconnect socket when app comes to foreground
-    const handleAppStateChange = nextAppState => {
-      if (nextAppState === 'active') {
-        console.log('📱 App active, checking socket connection...');
+    console.log('🧠 ChatScreen lastMessage:', lastMessage);
+  }, [lastMessage]);
 
-        // Check socket status
-        const status = WSService.getConnectionStatus();
-        console.log('🔌 Socket status on resume:', status);
-
-        // Reconnect if not connected
-        if (!status.isConnected && !status.isConnecting) {
-          console.log('🔄 Reconnecting socket...');
-          WSService.connect();
-        }
-      }
-    };
-
-    const subscription = AppState.addEventListener(
-      'change',
-      handleAppStateChange,
-    );
-
-    return () => subscription.remove();
-  }, []);
   // ============= SOCKET MESSAGE HANDLER =============
   useEffect(() => {
     if (!lastMessage || !chatData) {
@@ -157,80 +133,85 @@ const ChatScreen = () => {
       return;
     }
 
+    const { type, data: msg } = lastMessage;
+
     console.log('📥 ChatScreen processing:', {
-      type: lastMessage.type,
-      data: lastMessage.data,
-      roomId,
+      type,
+      msg,
       myId: chatData.my_Id,
       friendId: chatData.friend_id,
-      lastMessageType: lastMessage.type, // Add this
     });
 
-    const msg = lastMessage.data;
+    /* ===================== PRESENCE EVENTS ===================== */
 
-    // CRITICAL FIX: Check BOTH possible room ID combinations
-    const msgRoomId1 = `${msg.receiverId}_${msg.senderId}`;
-    const msgRoomId2 = `${msg.senderId}_${msg.receiverId}`;
+    if (type === 'userOnline') {
+      if (msg?.userId === chatData.friend_id && !isBlocked) {
+        setIsOnline(true);
+      }
+      return;
+    }
 
-    console.log('🔍 Room comparison:', {
-      currentRoom: roomId,
-      msgRoom1: msgRoomId1,
-      msgRoom2: msgRoomId2,
-      matches1: msgRoomId1 === roomId,
-      matches2: msgRoomId2 === roomId,
-      msgDirection: `From ${msg.senderId} to ${msg.receiverId}`,
-    });
+    if (type === 'userOffline') {
+      if (msg?.userId === chatData.friend_id) {
+        setIsOnline(false);
+      }
+      return;
+    }
 
-    switch (lastMessage.type) {
-      case 'receiveMessage':
-        // FIX: Check if message is for current user in either direction
-        if (msgRoomId1 === roomId || msgRoomId2 === roomId) {
-          console.log('✅ Message belongs to current room! Processing...');
+    if (type === 'typing') {
+      if (msg?.userId === chatData.friend_id) {
+        setIsTyping(!!msg.typing);
+      }
+      return;
+    }
 
-          // Check if this message is FROM the friend TO me
-          const isMessageFromFriend = msg.senderId === chatData.friend_id;
-          const isMessageToMe = msg.receiverId === chatData.my_Id;
+    if (type === 'friendOnline') {
+      if (msg?.friendId === chatData.friend_id && !isBlocked) {
+        setIsOnline(msg.isOnline !== 0);
+      }
+      return;
+    }
 
-          console.log('📩 Message details:', {
-            isMessageFromFriend,
-            isMessageToMe,
-            shouldProcess: isMessageFromFriend && isMessageToMe,
-          });
+    /* ===================== MESSAGE EVENTS ===================== */
 
-          if (isMessageFromFriend && isMessageToMe) {
-            const status =
-              appStateRef.current === 'active' ? 'seen' : 'delivered';
+    // Guard: message events MUST have senderId & receiverId
+    if (!msg?.senderId || !msg?.receiverId) {
+      console.warn('⚠️ Invalid message payload:', msg);
+      return;
+    }
 
-            // Update status back to sender
-            emitEvent('messageStatusUpdate', {
-              messageId: msg._id,
-              receiverId: msg.receiverId,
-              status,
-              senderId: msg.senderId,
-            });
+    switch (type) {
+      case 'receiveMessage': {
+        const isFromCurrentFriend =
+          msg.senderId === chatData.friend_id &&
+          msg.receiverId === chatData.my_Id;
 
-            ensureRoomExists();
-
-            // CRITICAL: Check if message already exists before adding
-            setAllMessages(prev => {
-              const exists = prev.some(m => m._id === msg._id);
-              if (exists) {
-                console.log('⚠️ Message already in state, skipping');
-                return prev;
-              }
-              console.log('➕ Adding new message to state:', msg._id);
-              return [msg, ...prev];
-            });
-
-            // Update in database
-            updateMessage({ _id: msg._id, msgStatus: status });
-          } else {
-            console.log('⚠️ Message is not from friend to me, ignoring');
-          }
-        } else {
-          console.log('❌ Message for different room, skipping');
+        if (!isFromCurrentFriend) {
+          console.log('❌ Message not for this chat');
+          return;
         }
+
+        console.log('✅ Message belongs to active chat');
+
+        const status = appStateRef.current === 'active' ? 'seen' : 'delivered';
+
+        emitEvent('messageStatusUpdate', {
+          messageId: msg._id,
+          receiverId: msg.receiverId,
+          status,
+          senderId: msg.senderId,
+        });
+
+        ensureRoomExists();
+
+        setAllMessages(prev => {
+          if (prev.some(m => m._id === msg._id)) return prev;
+          return [msg, ...prev];
+        });
+
+        updateMessage({ _id: msg._id, msgStatus: status });
         break;
+      }
 
       case 'messageStatusUpdated':
         handleUpdateMessageStatus(msg);
@@ -248,25 +229,10 @@ const ChatScreen = () => {
         handleUpdateMessageReaction(msg);
         break;
 
-      case 'userOnline':
-        if (chatData?.friend_id === msg.userId && !isBlocked) setIsOnline(true);
-        break;
-
-      case 'userOffline':
-        if (chatData?.friend_id === msg.userId) setIsOnline(false);
-        break;
-
-      case 'friendOnline':
-        if (chatData?.friend_id === msg.friendId) {
-          setIsOnline(msg.isOnline !== 0 && !isBlocked);
-        }
-        break;
-
-      case 'typing':
-        if (chatData?.friend_id === msg.userId) setIsTyping(msg.typing);
-        break;
+      default:
+        console.log('ℹ️ Unhandled socket event:', type);
     }
-  }, [lastMessage, chatData, roomId, isBlocked]);
+  }, [lastMessage, chatData, isBlocked]);
 
   // ============= MESSAGE STATUS HANDLERS =============
   const handleUpdateMessageStatus = useCallback(({ messageId, status }) => {
@@ -532,54 +498,20 @@ const ChatScreen = () => {
   const sendSocketMessage = useCallback(
     async message => {
       try {
-        console.log('📤 Attempting to send message:', message._id);
-
-        // Check connection status
-        const status = WSService.getConnectionStatus();
-        console.log('🔌 Connection status:', status);
-
-        // If not connected, connect first
-        if (!status.isConnected && !status.isConnecting) {
-          console.log('🔌 Connecting socket...');
-          WSService.connect();
-
-          // Wait a bit for connection
-          await new Promise(resolve => setTimeout(resolve, 1500));
-        }
-
-        // Check again
-        const newStatus = WSService.getConnectionStatus();
-        if (!newStatus.isConnected) {
-          console.error(
-            '❌ Cannot send: Socket still not connected after retry',
-          );
-
-          // Update message status to failed
-          updateMessage({
-            _id: message._id,
-            msgStatus: 'failed',
-          });
-
-          setAllMessages(prev =>
-            prev.map(msg =>
-              msg._id === message._id ? { ...msg, msgStatus: 'failed' } : msg,
-            ),
-          );
-
-          // Try to save to pending queue for later
-          saveMessages([{ ...message, msgStatus: 'failed' }]);
-          return;
-        }
-
-        console.log('✅ Socket connected, emitting message...');
         emitEvent('sendMessage', message);
-        console.log('✅ Message sent via socket:', message._id);
-      } catch (error) {
-        console.error('❌ Send socket message error:', error);
+
+        // optimistic update
+        updateMessage({
+          _id: message._id,
+          msgStatus: 'sent',
+        });
+      } catch (err) {
+        console.error('❌ sendSocketMessage error:', err);
       }
     },
     [emitEvent],
   );
+
   const handleSendMessage = useCallback(
     async msg => {
       if (!chatData || !user) return;
@@ -999,70 +931,6 @@ const ChatScreen = () => {
         backgroundColor="transparent"
         barStyle="light-content"
       />
-      <View
-        style={{
-          position: 'absolute',
-          top: 50,
-          left: 10,
-          backgroundColor: 'rgba(0,0,0,0.8)',
-          padding: 10,
-          borderRadius: 5,
-          zIndex: 1000,
-        }}
-      >
-        <Text style={{ color: 'white', fontSize: 10 }}>
-          Debug:{'\n'}• Room: {roomId}
-          {'\n'}• My ID: {chatData?.my_Id}
-          {'\n'}• Friend ID: {chatData?.friend_id}
-          {'\n'}• Msgs: {allMessages.length}
-          {'\n'}• Last: {lastMessage?.type}
-        </Text>
-      </View>
-      {__DEV__ && (
-        <TouchableOpacity
-          style={{
-            position: 'absolute',
-            top: 150,
-            right: 10,
-            backgroundColor: 'blue',
-            padding: 10,
-            borderRadius: 5,
-            zIndex: 1000,
-          }}
-          onPress={() => {
-            // Simulate receiving a message from friend
-            const testMsg = {
-              _id: 'test_' + Date.now(),
-              text: 'Test from friend at ' + new Date().toLocaleTimeString(),
-              type: 'text',
-              msgStatus: 'delivered',
-              senderId: chatData.friend_id, // Friend's ID
-              senderName: chatData.friend_name,
-              receiverId: chatData.my_Id, // My ID
-              receiverName: chatData.my_name,
-              roomId: roomId,
-              createdAt: new Date().toISOString(),
-            };
-
-            console.log('🧪 Simulating message:', {
-              from: testMsg.senderId,
-              to: testMsg.receiverId,
-              room: testMsg.roomId,
-            });
-
-            // Manually trigger the socket handler
-            // You need to expose setLastMessage from SocketContext or use a workaround
-            // For now, let's directly update state
-            setAllMessages(prev => {
-              const exists = prev.some(m => m._id === testMsg._id);
-              if (exists) return prev;
-              return [testMsg, ...prev];
-            });
-          }}
-        >
-          <Text style={{ color: 'white' }}>Test Receive</Text>
-        </TouchableOpacity>
-      )}
       <View style={styles.headerContainer}>
         <BlurView
           style={StyleSheet.absoluteFill}

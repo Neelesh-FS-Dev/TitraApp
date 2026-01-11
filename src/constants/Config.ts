@@ -3,6 +3,8 @@ import { getMessaging } from '@react-native-firebase/messaging';
 
 
 export const SERVER_URL = 'http://16.171.152.187:3009';
+export const SERVER_WS_URL = 'ws://16.171.152.187:3009/ws';
+
 export const BASE_URL = `${SERVER_URL}/api/titra/`;
 const app = getApp();
 export const messaging = getMessaging(app);

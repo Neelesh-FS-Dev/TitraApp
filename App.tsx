@@ -148,8 +148,6 @@ const App = () => {
         <ColorSchemeProvider>
           <StatusBar translucent backgroundColor="transparent" />
           <AppProviders>
-            <ConnectionMonitor />
-
             <AppNavigator />
           </AppProviders>
         </ColorSchemeProvider>

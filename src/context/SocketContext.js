@@ -1,108 +1,71 @@
-// context/SocketContext.js - Add debug info
 import React, {
   createContext,
   useContext,
+  useEffect,
   useState,
   useCallback,
-  useEffect,
 } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import WSService from '../api/websocket';
-import { useAppSelector } from '../redux/store/hooks';
 
-const SocketContext = createContext();
+const SocketContext = createContext(null);
 
-// context/SocketContext.js - CRITICAL FIX
 export const SocketProvider = ({ children }) => {
   const [isConnected, setIsConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState(null);
-  const { user } = useAppSelector(state => state.auth);
 
-  // Update the emitEvent function in SocketContext:
-  const emitEvent = useCallback(
-    (event, data) => {
-      console.log(`📤 Emitting ${event}:`, data);
+  const handleConnect = useCallback(() => {
+    setIsConnected(true);
+  }, []);
 
-      // Add validation for required fields
-      if (!data || !data.receiverId || !data.message) {
-        console.error('❌ Invalid message data');
-        return;
-      }
+  const handleDisconnect = useCallback(() => {
+    setIsConnected(false);
+  }, []);
 
-      // Add message ID for tracking
-      const messageWithId = {
-        ...data,
-        messageId: `msg_${Date.now()}_${Math.random()
-          .toString(36)
-          .substr(2, 9)}`,
-        senderId: user?._id, // Make sure senderId is included
-        timestamp: new Date().toISOString(),
-      };
+  const handleSocketEvent = useCallback((event, data) => {
+    console.log('📥 Socket event:', event, data);
 
-      WSService.emit(event, messageWithId);
+    setLastMessage({
+      type: event,
+      data,
+      timestamp: Date.now(),
+    });
+  }, []);
 
-      // Update UI optimistically
-      setLastMessage({
-        type: 'sentMessage',
-        data: messageWithId,
-        timestamp: Date.now(),
-      });
-    },
-    [user?._id],
-  );
+  const emitEvent = useCallback((event, data) => {
+    console.log(`📤 emitEvent(${event})`, data);
+    WSService.emit(event, data);
+  }, []);
 
   useEffect(() => {
-    const handleConnect = () => {
-      console.log('✅ Socket connected');
-      setIsConnected(true);
-    };
+    let socket;
 
-    const handleDisconnect = () => {
-      console.log('⚠️ Socket disconnected');
-      setIsConnected(false);
-    };
+    (async () => {
+      socket = await WSService.connect();
+      if (!socket) return;
 
-    // CRITICAL: Handle ALL socket events properly
-    const handleReceiveMessage = data => {
-      console.log('📩 SocketContext received message:', {
-        event: 'receiveMessage',
-        data: data,
-        senderId: data.senderId,
-        receiverId: data.receiverId,
-        timestamp: new Date().toISOString(),
+      socket.on('connect', handleConnect);
+      socket.on('disconnect', handleDisconnect);
+
+      [
+        'receiveMessage',
+        'messageStatusUpdated',
+        'deleteMessages',
+        'allMessageSeen',
+        'updateReaction',
+        'typing',
+        'userOnline',
+        'userOffline',
+        'friendOnline',
+      ].forEach(event => {
+        socket.on(event, data => handleSocketEvent(event, data));
       });
-
-      // CRITICAL: Ensure we're setting the proper structure
-      setLastMessage({
-        type: 'receiveMessage',
-        data: data,
-        timestamp: Date.now(), // Add timestamp to force re-render
-      });
-    };
-
-    // Register ALL socket event listeners
-    WSService.on('connect', handleConnect);
-    WSService.on('disconnect', handleDisconnect);
-    WSService.on('receiveMessage', handleReceiveMessage);
-
-    // Also listen for the generic 'message' event if your server uses it
-    WSService.on('message', data => {
-      console.log('📨 Generic message event:', data);
-      if (data.event === 'receiveMessage') {
-        handleReceiveMessage(data.payload);
-      }
-    });
-
-    // Initialize connection
-    WSService.connect();
+    })();
 
     return () => {
-      WSService.off('connect', handleConnect);
-      WSService.off('disconnect', handleDisconnect);
-      WSService.off('receiveMessage', handleReceiveMessage);
-      WSService.off('message');
+      if (!socket) return;
+      socket.removeAllListeners();
     };
-  }, []);
+  }, [handleConnect, handleDisconnect, handleSocketEvent]);
 
   return (
     <SocketContext.Provider
@@ -110,7 +73,6 @@ export const SocketProvider = ({ children }) => {
         emitEvent,
         lastMessage,
         isConnected,
-        setLastMessage, // Add this for manual updates
       }}
     >
       {children}
@@ -118,4 +80,10 @@ export const SocketProvider = ({ children }) => {
   );
 };
 
-export const useSocket = () => useContext(SocketContext);
+export const useSocket = () => {
+  const ctx = useContext(SocketContext);
+  if (!ctx) {
+    throw new Error('useSocket must be used within SocketProvider');
+  }
+  return ctx;
+};

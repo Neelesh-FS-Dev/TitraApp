@@ -29,7 +29,6 @@ import {
 const { width } = Dimensions.get('screen');
 
 const FlatListComponent = ({ chatData, myId }) => {
-  console.log(chatData, 'sdavfcghjdesvah');
   const { colors } = useCustomTheme();
   const { user } = useAppSelector(state => state.auth);
   const { theme } = useAppSelector(state => state.theme);
