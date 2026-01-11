@@ -1,23 +1,24 @@
-import { Platform, PermissionsAndroid } from "react-native";
+import { Platform, PermissionsAndroid } from 'react-native';
 import notifee, {
   AndroidImportance,
   AndroidVisibility,
-} from "@notifee/react-native";
+  AndroidCategory,
+  EventType,
+} from '@notifee/react-native';
 import messaging, {
   FirebaseMessagingTypes,
   AuthorizationStatus,
-} from "@react-native-firebase/messaging";
-import RNNotificationCall from "react-native-full-screen-notification-incoming-call";
-import InCallManager from "react-native-incall-manager";
+} from '@react-native-firebase/messaging';
+import InCallManager from 'react-native-incall-manager';
 
-import { strings } from "../constants";
+import { strings } from '../constants';
 import {
   Contact_KEY,
   User_KEY,
   Call_KEY,
   storage,
-} from "../utils/storage";
-import NavigationService from "../navigation/NavigationService";
+} from '../utils/storage';
+import NavigationService from '@src/navigation/NavigationService';
 
 /* -------------------------------------------------------------------------- */
 /*                         FCM TOKEN + PERMISSIONS                             */
@@ -25,29 +26,25 @@ import NavigationService from "../navigation/NavigationService";
 
 export const requestPermissionAndGetToken = async (): Promise<string> => {
   try {
-    // 🔴 REQUIRED (fixes messaging/unregistered)
     if (!messaging().isDeviceRegisteredForRemoteMessages) {
       await messaging().registerDeviceForRemoteMessages();
     }
 
-    /* ----------------------------- ANDROID -------------------------------- */
-    if (Platform.OS === "android") {
+    if (Platform.OS === 'android') {
       if (Platform.Version >= 33) {
         const granted = await PermissionsAndroid.request(
-          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
         );
 
         if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-          console.log("Notification permission denied");
-          return "";
+          return '';
         }
       }
 
       return await messaging().getToken();
     }
 
-    /* ------------------------------- IOS ---------------------------------- */
-    if (Platform.OS === "ios") {
+    if (Platform.OS === 'ios') {
       const authStatus = await messaging().requestPermission();
       const enabled =
         authStatus === AuthorizationStatus.AUTHORIZED ||
@@ -58,10 +55,10 @@ export const requestPermissionAndGetToken = async (): Promise<string> => {
       }
     }
 
-    return "";
+    return '';
   } catch (error) {
-    console.error("FCM Token Error:", error);
-    return "";
+    console.error('FCM Token Error:', error);
+    return '';
   }
 };
 
@@ -70,14 +67,14 @@ export const requestPermissionAndGetToken = async (): Promise<string> => {
 /* -------------------------------------------------------------------------- */
 
 export async function onMessageReceived(
-  message: FirebaseMessagingTypes.RemoteMessage
+  message: FirebaseMessagingTypes.RemoteMessage,
 ) {
   try {
     await notifee.requestPermission();
 
     const channelId = await notifee.createChannel({
-      id: "titraApp",
-      name: "Titra Notifications",
+      id: 'titraApp',
+      name: 'Titra Notifications',
       importance: AndroidImportance.HIGH,
     });
 
@@ -85,17 +82,17 @@ export async function onMessageReceived(
 
     await notifee.displayNotification({
       title: message.notification.title,
-      body: message.notification.body ?? "",
+      body: message.notification.body ?? '',
       android: {
         channelId,
-        pressAction: { id: "default" },
+        pressAction: { id: 'default' },
         importance: AndroidImportance.HIGH,
         visibility: AndroidVisibility.PUBLIC,
       },
       data: message.data,
     });
   } catch (error) {
-    console.log("Notification display error:", error);
+    console.log('Notification display error:', error);
   }
 }
 
@@ -104,19 +101,17 @@ export async function onMessageReceived(
 /* -------------------------------------------------------------------------- */
 
 export const resolveCallSound = async (user: any) => {
-  if (!user?.callNotification) {
-    return { channel: "Incoming_call", sound: "" };
-  }
+  if (!user?.callNotification) return 'default';
 
   switch (user?.callSound) {
-    case "Ring bell":
-      return { channel: "Incoming_call", sound: "ring_bell" };
-    case "Ring bell 1":
-      return { channel: "Incoming_call1", sound: "ring_bell2" };
-    case "Ring bell 2":
-      return { channel: "Incoming_call2", sound: "incallmanager_ringtone" };
+    case 'Ring bell':
+      return 'ring_bell';
+    case 'Ring bell 1':
+      return 'ring_bell2';
+    case 'Ring bell 2':
+      return 'incallmanager_ringtone';
     default:
-      return { channel: "Incoming_call", sound: "" };
+      return 'default';
   }
 };
 
@@ -130,64 +125,109 @@ export const showAndroidIncomingCallNotification = async (data: any) => {
     const contacts = contactData ? JSON.parse(contactData) : [];
 
     const callingUser = contacts.find(
-      (item: any) => item?.phoneNumber === data?.titra_no
+      (item: any) => item?.phoneNumber === data?.titra_no,
     );
 
     const userData = await storage.getItem(User_KEY);
     const user = userData ? JSON.parse(userData) : null;
 
-    const soundConfig = await resolveCallSound(user);
+    const sound = await resolveCallSound(user);
 
-    RNNotificationCall.displayNotification(
-      data?.callId || "incoming-call",
-      callingUser?.image || data?.picture,
-      30000,
-      {
-        channelId: soundConfig.channel,
-        channelName: "Incoming Calls",
-        notificationIcon: "ic_launcher",
-        notificationTitle: callingUser
-          ? `${callingUser.firstName} ${callingUser.lastName}`
-          : data?.titra_no,
-        notificationBody:
-          data?.callType === "video"
-            ? "Incoming video call"
-            : "Incoming call",
-        answerText: "Answer",
-        declineText: "Decline",
-        isVideo: data?.callType === "video",
-        notificationSound: soundConfig.sound,
-        notificationColor: "colorAccent",
-      }
-    );
+    const channelId = await notifee.createChannel({
+      id: 'incoming_call',
+      name: 'Incoming Calls',
+      importance: AndroidImportance.HIGH,
+      sound,
+      vibration: true,
+    });
 
-    /* ---------------------------- ANSWER ---------------------------------- */
-    RNNotificationCall.addEventListener("answer", async () => {
+    await notifee.displayNotification({
+      id: data.callId,
+      title: callingUser
+        ? `${callingUser.firstName} ${callingUser.lastName}`
+        : data?.titra_no,
+      body:
+        data?.callType === 'video'
+          ? 'Incoming video call'
+          : 'Incoming call',
+      android: {
+        channelId,
+        importance: AndroidImportance.HIGH,
+        category: AndroidCategory.CALL,
+        visibility: AndroidVisibility.PUBLIC,
+        fullScreenAction: {
+          id: 'answer',
+          launchActivity: 'default',
+        },
+        actions: [
+          {
+            title: 'Answer',
+            pressAction: { id: 'answer' },
+          },
+          {
+            title: 'Decline',
+            pressAction: { id: 'decline' },
+          },
+        ],
+        ongoing: true,
+        autoCancel: false,
+      },
+      data,
+    });
+
+    InCallManager.startRingtone('_DEFAULT_');
+  } catch (error) {
+    console.log('Incoming call error:', error);
+  }
+};
+
+/* -------------------------------------------------------------------------- */
+/*                     ANSWER / DECLINE HANDLERS                               */
+/* -------------------------------------------------------------------------- */
+
+export const registerIncomingCallListeners = () => {
+  return notifee.onForegroundEvent(async ({ type, detail }) => {
+    if (type !== EventType.ACTION_PRESS) return;
+
+    const data = detail.notification?.data;
+    if (!data) return;
+
+    if (detail.pressAction.id === 'answer') {
       InCallManager.stopRingtone();
-      InCallManager.start();
-      RNNotificationCall.backToApp();
+      InCallManager.start({ media: 'audio' });
 
       const callObj = {
-        callId: data?.callId,
-        callType: data?.callType,
-        friend_id: data?.senderId,
-        titra_no: data?.titra_no,
-        picture: data?.picture,
+        callId: data.callId,
+        callType: data.callType,
+        friend_id: data.senderId,
+        titra_no: data.titra_no,
+        picture: data.picture,
       };
 
       await storage.setItem(Call_KEY, JSON.stringify(callObj));
+      await notifee.cancelNotification(detail.notification?.id ?? '');
 
       NavigationService.navigate(strings.ActiveCallScreen, {
         chatData: callObj,
       });
-    });
+    }
 
-    /* ----------------------------- DECLINE -------------------------------- */
-    RNNotificationCall.addEventListener("endCall", async () => {
+    if (detail.pressAction.id === 'decline') {
       InCallManager.stopRingtone();
       InCallManager.stop();
-    });
-  } catch (error) {
-    console.log("Incoming call error:", error);
-  }
+      await notifee.cancelNotification(detail.notification?.id ?? '');
+    }
+  });
 };
+
+/* -------------------------------------------------------------------------- */
+/*                   BACKGROUND / KILLED HANDLER                               */
+/* -------------------------------------------------------------------------- */
+
+export async function backgroundMessageHandler(
+  message: FirebaseMessagingTypes.RemoteMessage,
+) {
+  if (message?.data?.type === 'call') {
+    await showAndroidIncomingCallNotification(message.data);
+  }
+}

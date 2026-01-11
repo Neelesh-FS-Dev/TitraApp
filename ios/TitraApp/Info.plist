@@ -39,15 +39,24 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>This app needs access to your media library.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>We need camera access for video calls</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>We need local network access for WebRTC connections</string>
+	<string>This app needs access to your camera to take photos or record videos.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>This app needs access to your contacts to enhance your experience.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>This app requires location access even when the app is in the background.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string/>
-<key>NSMicrophoneUsageDescription</key>
-<string>This app needs microphone access to record audio messages.</string>
-
+	<string>This app needs your location while you're using it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>This app needs access to your microphone for audio recording.</string>
+	<key>NSUserNotificationUsageDescription</key>
+	<string>This app needs permission to send you notifications.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

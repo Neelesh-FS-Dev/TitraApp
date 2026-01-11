@@ -4,14 +4,15 @@
 import 'react-native-get-random-values';
 import 'react-native-gesture-handler';
 
-import { AppRegistry, Platform } from 'react-native';
+import { AppRegistry } from 'react-native';
 import messaging from '@react-native-firebase/messaging';
+import notifee from '@notifee/react-native';
 
 import App from './App';
 import { name as appName } from './app.json';
 
 import { showAndroidIncomingCallNotification } from './src/fcm/Notifications';
-import RNNotificationCall from 'react-native-full-screen-notification-incoming-call';
+
 import { getDB, insertCall } from './src/database/db';
 
 /* -------------------------------------------------------------------------- */
@@ -40,9 +41,8 @@ messaging().setBackgroundMessageHandler(async remoteMessage => {
 
     /* -------------------- CALL ENDED ----------------------- */
     if (data.notificationType === 'CallEndedBySender') {
-      if (Platform.OS === 'android') {
-        RNNotificationCall.hideNotification();
-      }
+      // 🔴 REMOVE incoming call notification
+      await notifee.cancelAllNotifications();
 
       const db = getDB();
       await insertCall(db, {

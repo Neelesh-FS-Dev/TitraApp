@@ -23,7 +23,7 @@
     "ios:release": "react-native run-ios --configuration Release",
     "adb:reverse": "adb reverse tcp:8081 tcp:8081",
     "doctor": "react-native doctor",
-    "clean:full": "rm -rf node_modules ios/Pods ios/Podfile.lock yarn.lock && yarn install"
+    "clean:full": "rm -rf node_modules ios/Pods ios/Podfile.lock yarn.lock && yarn install && cd ios && pod install && cd .."
   },
   "dependencies": {
     "@likashefqet/react-native-image-zoom": "^4.3.0",
@@ -50,7 +50,6 @@
     "react-native": "0.83.1",
     "react-native-device-info": "^15.0.1",
     "react-native-fast-image": "^8.6.3",
-    "react-native-full-screen-notification-incoming-call": "^1.1.0",
     "react-native-gesture-handler": "^2.30.0",
     "react-native-get-random-values": "^2.0.0",
     "react-native-gifted-chat": "^3.2.3",

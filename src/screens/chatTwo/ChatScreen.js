@@ -62,6 +62,7 @@ import {
   updateMessageReaction,
   updateVideoMessage,
 } from '../../database/db';
+import WSService from '../../api/websocket';
 
 const MSG_STATUS = ['pending', 'sent', 'delivered', 'seen'];
 const DOC_TYPES = [
@@ -124,35 +125,110 @@ const ChatScreen = () => {
     () => (chatData ? `${chatData.my_Id}_${chatData.friend_id}` : null),
     [chatData],
   );
+  useEffect(() => {
+    // Reconnect socket when app comes to foreground
+    const handleAppStateChange = nextAppState => {
+      if (nextAppState === 'active') {
+        console.log('📱 App active, checking socket connection...');
 
+        // Check socket status
+        const status = WSService.getConnectionStatus();
+        console.log('🔌 Socket status on resume:', status);
+
+        // Reconnect if not connected
+        if (!status.isConnected && !status.isConnecting) {
+          console.log('🔄 Reconnecting socket...');
+          WSService.connect();
+        }
+      }
+    };
+
+    const subscription = AppState.addEventListener(
+      'change',
+      handleAppStateChange,
+    );
+
+    return () => subscription.remove();
+  }, []);
   // ============= SOCKET MESSAGE HANDLER =============
   useEffect(() => {
-    if (!lastMessage || !chatData) return;
+    if (!lastMessage || !chatData) {
+      console.log('⚠️ No lastMessage or chatData');
+      return;
+    }
+
+    console.log('📥 ChatScreen processing:', {
+      type: lastMessage.type,
+      data: lastMessage.data,
+      roomId,
+      myId: chatData.my_Id,
+      friendId: chatData.friend_id,
+      lastMessageType: lastMessage.type, // Add this
+    });
 
     const msg = lastMessage.data;
-    const msgRoomId = `${msg.receiverId}_${msg.senderId}`;
+
+    // CRITICAL FIX: Check BOTH possible room ID combinations
+    const msgRoomId1 = `${msg.receiverId}_${msg.senderId}`;
+    const msgRoomId2 = `${msg.senderId}_${msg.receiverId}`;
+
+    console.log('🔍 Room comparison:', {
+      currentRoom: roomId,
+      msgRoom1: msgRoomId1,
+      msgRoom2: msgRoomId2,
+      matches1: msgRoomId1 === roomId,
+      matches2: msgRoomId2 === roomId,
+      msgDirection: `From ${msg.senderId} to ${msg.receiverId}`,
+    });
 
     switch (lastMessage.type) {
       case 'receiveMessage':
-        if (msgRoomId === roomId) {
-          const status =
-            appStateRef.current === 'active' ? 'seen' : 'delivered';
+        // FIX: Check if message is for current user in either direction
+        if (msgRoomId1 === roomId || msgRoomId2 === roomId) {
+          console.log('✅ Message belongs to current room! Processing...');
 
-          // Update status back to sender
-          emitEvent('messageStatusUpdate', {
-            messageId: msg._id,
-            receiverId: msg.receiverId,
-            status,
-            senderId: msg.senderId,
+          // Check if this message is FROM the friend TO me
+          const isMessageFromFriend = msg.senderId === chatData.friend_id;
+          const isMessageToMe = msg.receiverId === chatData.my_Id;
+
+          console.log('📩 Message details:', {
+            isMessageFromFriend,
+            isMessageToMe,
+            shouldProcess: isMessageFromFriend && isMessageToMe,
           });
 
-          ensureRoomExists();
+          if (isMessageFromFriend && isMessageToMe) {
+            const status =
+              appStateRef.current === 'active' ? 'seen' : 'delivered';
 
-          // Add to local state
-          setAllMessages(prev => [msg, ...prev]);
+            // Update status back to sender
+            emitEvent('messageStatusUpdate', {
+              messageId: msg._id,
+              receiverId: msg.receiverId,
+              status,
+              senderId: msg.senderId,
+            });
 
-          // Update in database
-          updateMessage({ _id: msg._id, msgStatus: status });
+            ensureRoomExists();
+
+            // CRITICAL: Check if message already exists before adding
+            setAllMessages(prev => {
+              const exists = prev.some(m => m._id === msg._id);
+              if (exists) {
+                console.log('⚠️ Message already in state, skipping');
+                return prev;
+              }
+              console.log('➕ Adding new message to state:', msg._id);
+              return [msg, ...prev];
+            });
+
+            // Update in database
+            updateMessage({ _id: msg._id, msgStatus: status });
+          } else {
+            console.log('⚠️ Message is not from friend to me, ignoring');
+          }
+        } else {
+          console.log('❌ Message for different room, skipping');
         }
         break;
 
@@ -283,7 +359,23 @@ const ChatScreen = () => {
     if (!roomId) return;
 
     try {
+      console.log('📂 Loading messages for room:', roomId);
       const messages = await readMessages(roomId);
+      console.log(`📊 Loaded ${messages.length} messages from DB`);
+
+      // Log first few messages for debugging
+      if (messages.length > 0) {
+        console.log(
+          'Sample messages:',
+          messages.slice(0, 3).map(m => ({
+            id: m._id,
+            text: m.text,
+            from: m.senderId,
+            to: m.receiverId,
+          })),
+        );
+      }
+
       setAllMessages(messages);
     } catch (error) {
       console.error('Load messages error:', error);
@@ -410,32 +502,84 @@ const ChatScreen = () => {
     [chatData, user, roomId, swipeableMessage],
   );
 
+  // const sendSocketMessage = useCallback(
+  //   async message => {
+  //     try {
+  //       if (isConnected) {
+  //         emitEvent('sendMessage', message);
+  //       } else {
+  //         // Re-register and retry
+  //         const fcmToken = await requestPermissionAndGetToken();
+  //         emitEvent('register', {
+  //           userId: user._id,
+  //           fcmToken,
+  //           existingUser: user,
+  //         });
+
+  //         // Small delay before sending
+  //         setTimeout(() => {
+  //           emitEvent('sendMessage', message);
+  //         }, 100);
+  //       }
+  //     } catch (error) {
+  //       console.error('Send socket message error:', error);
+  //     }
+  //   },
+  //   [isConnected, user, emitEvent],
+  // );
+  // ChatScreen.js - Fix the sendSocketMessage function
+  // ChatScreen.js - FIXED sendSocketMessage
   const sendSocketMessage = useCallback(
     async message => {
       try {
-        if (isConnected) {
-          emitEvent('sendMessage', message);
-        } else {
-          // Re-register and retry
-          const fcmToken = await requestPermissionAndGetToken();
-          emitEvent('register', {
-            userId: user._id,
-            fcmToken,
-            existingUser: user,
+        console.log('📤 Attempting to send message:', message._id);
+
+        // Check connection status
+        const status = WSService.getConnectionStatus();
+        console.log('🔌 Connection status:', status);
+
+        // If not connected, connect first
+        if (!status.isConnected && !status.isConnecting) {
+          console.log('🔌 Connecting socket...');
+          WSService.connect();
+
+          // Wait a bit for connection
+          await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+
+        // Check again
+        const newStatus = WSService.getConnectionStatus();
+        if (!newStatus.isConnected) {
+          console.error(
+            '❌ Cannot send: Socket still not connected after retry',
+          );
+
+          // Update message status to failed
+          updateMessage({
+            _id: message._id,
+            msgStatus: 'failed',
           });
 
-          // Small delay before sending
-          setTimeout(() => {
-            emitEvent('sendMessage', message);
-          }, 100);
+          setAllMessages(prev =>
+            prev.map(msg =>
+              msg._id === message._id ? { ...msg, msgStatus: 'failed' } : msg,
+            ),
+          );
+
+          // Try to save to pending queue for later
+          saveMessages([{ ...message, msgStatus: 'failed' }]);
+          return;
         }
+
+        console.log('✅ Socket connected, emitting message...');
+        emitEvent('sendMessage', message);
+        console.log('✅ Message sent via socket:', message._id);
       } catch (error) {
-        console.error('Send socket message error:', error);
+        console.error('❌ Send socket message error:', error);
       }
     },
-    [isConnected, user, emitEvent],
+    [emitEvent],
   );
-
   const handleSendMessage = useCallback(
     async msg => {
       if (!chatData || !user) return;
@@ -855,7 +999,70 @@ const ChatScreen = () => {
         backgroundColor="transparent"
         barStyle="light-content"
       />
+      <View
+        style={{
+          position: 'absolute',
+          top: 50,
+          left: 10,
+          backgroundColor: 'rgba(0,0,0,0.8)',
+          padding: 10,
+          borderRadius: 5,
+          zIndex: 1000,
+        }}
+      >
+        <Text style={{ color: 'white', fontSize: 10 }}>
+          Debug:{'\n'}• Room: {roomId}
+          {'\n'}• My ID: {chatData?.my_Id}
+          {'\n'}• Friend ID: {chatData?.friend_id}
+          {'\n'}• Msgs: {allMessages.length}
+          {'\n'}• Last: {lastMessage?.type}
+        </Text>
+      </View>
+      {__DEV__ && (
+        <TouchableOpacity
+          style={{
+            position: 'absolute',
+            top: 150,
+            right: 10,
+            backgroundColor: 'blue',
+            padding: 10,
+            borderRadius: 5,
+            zIndex: 1000,
+          }}
+          onPress={() => {
+            // Simulate receiving a message from friend
+            const testMsg = {
+              _id: 'test_' + Date.now(),
+              text: 'Test from friend at ' + new Date().toLocaleTimeString(),
+              type: 'text',
+              msgStatus: 'delivered',
+              senderId: chatData.friend_id, // Friend's ID
+              senderName: chatData.friend_name,
+              receiverId: chatData.my_Id, // My ID
+              receiverName: chatData.my_name,
+              roomId: roomId,
+              createdAt: new Date().toISOString(),
+            };
 
+            console.log('🧪 Simulating message:', {
+              from: testMsg.senderId,
+              to: testMsg.receiverId,
+              room: testMsg.roomId,
+            });
+
+            // Manually trigger the socket handler
+            // You need to expose setLastMessage from SocketContext or use a workaround
+            // For now, let's directly update state
+            setAllMessages(prev => {
+              const exists = prev.some(m => m._id === testMsg._id);
+              if (exists) return prev;
+              return [testMsg, ...prev];
+            });
+          }}
+        >
+          <Text style={{ color: 'white' }}>Test Receive</Text>
+        </TouchableOpacity>
+      )}
       <View style={styles.headerContainer}>
         <BlurView
           style={StyleSheet.absoluteFill}

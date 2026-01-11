@@ -2080,8 +2080,6 @@ PODS:
     - ReactCommon/turbomodule/core
     - SocketRocket
     - Yoga
-  - react-native-full-screen-notification-incoming-call (1.1.0):
-    - React-Core
   - react-native-get-random-values (2.0.0):
     - boost
     - DoubleConversion
@@ -3628,7 +3626,6 @@ DEPENDENCIES:
   - React-microtasksnativemodule (from `../node_modules/react-native/ReactCommon/react/nativemodule/microtasks`)
   - "react-native-blur (from `../node_modules/@react-native-community/blur`)"
   - "react-native-document-picker (from `../node_modules/@react-native-documents/picker`)"
-  - react-native-full-screen-notification-incoming-call (from `../node_modules/react-native-full-screen-notification-incoming-call`)
   - react-native-get-random-values (from `../node_modules/react-native-get-random-values`)
   - react-native-image-picker (from `../node_modules/react-native-image-picker`)
   - react-native-keyboard-controller (from `../node_modules/react-native-keyboard-controller`)
@@ -3809,8 +3806,6 @@ EXTERNAL SOURCES:
     :path: "../node_modules/@react-native-community/blur"
   react-native-document-picker:
     :path: "../node_modules/@react-native-documents/picker"
-  react-native-full-screen-notification-incoming-call:
-    :path: "../node_modules/react-native-full-screen-notification-incoming-call"
   react-native-get-random-values:
     :path: "../node_modules/react-native-get-random-values"
   react-native-image-picker:
@@ -3998,7 +3993,6 @@ SPEC CHECKSUMS:
   React-microtasksnativemodule: 1a5a9488d2a05c74ea276c2012df632d8221d169
   react-native-blur: 981b2ec64b3084ecf98812333f2a8c6e83643a1e
   react-native-document-picker: ca09736423f98ee844aec0ecf76c280103ef05cd
-  react-native-full-screen-notification-incoming-call: ef19f5becec25968c6270321b07f0a3058ea7d22
   react-native-get-random-values: edbdff6647e5723a6ed4febbbfc17bac8645d08d
   react-native-image-picker: b99d9c1f2ddbef491eb49e1103e5c2ce78b9ab37
   react-native-keyboard-controller: 8c8de25b27c8bc4f315b60e99fa90046d9630345
@@ -4052,7 +4046,7 @@ SPEC CHECKSUMS:
   RNImageCropPicker: 53721829357e8d8d00b1391662d29e263f05c067
   RNNitroSQLite: 26d9088816f952b095e525f7c17099138424d0c7
   RNNotifee: 4a6ee5c7deaf00e005050052d73ee6315dff7ec9
-  RNPermissions: df015932d169304af82179439da3c357ca6cbe2d
+  RNPermissions: 9de66bac32c893e44f02a616d5da63dacd5eaf67
   RNReactNativeHapticFeedback: 43c09eb41d8321be2e1375cb87ae734e58f677b0
   RNReanimated: 0a23a0a9721f450580f0fdf04b9ae928cd22915a
   RNScreens: c73f6bcfc19e209736c4e069f62b0f274535214b
@@ -4067,6 +4061,6 @@ SPEC CHECKSUMS:
   TOCropViewController: 797deaf39c90e6e9ddd848d88817f6b9a8a09888
   Yoga: 33b53536a0500d039f2cd78caf1d5d68712d3af7
 
-PODFILE CHECKSUM: b23bdafac61e64269057562367930627c1e673ad
+PODFILE CHECKSUM: 7bd4f7f897deec276fe551423be3176aaf5b838f
 
 COCOAPODS: 1.16.2

@@ -29,11 +29,13 @@ import AppStateManager from './src/services/appStateManager';
 import LoadingScreen from './src/components/LoadingScreen';
 import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
 import { lightTheme, darkTheme } from './src/theme/Theme';
+import ConnectionMonitor from './src/components/ConnectionMonitor';
 
-// 🔔 Notifications
+// 🔔 Notifications (NOTIFEE BASED)
 import {
   onMessageReceived,
   showAndroidIncomingCallNotification,
+  registerIncomingCallListeners,
 } from './src/fcm/Notifications';
 
 LogBox.ignoreLogs([
@@ -64,6 +66,7 @@ const AppProviders = ({ children }) => {
               <NavigationContainer theme={theme}>
                 <SnackbarProvider>
                   {children}
+                  {/* Optional UI overlay for in-app calls */}
                   <IncomingCallOverlay />
                 </SnackbarProvider>
               </NavigationContainer>
@@ -82,6 +85,7 @@ const AppProviders = ({ children }) => {
 const App = () => {
   const [bootstrapped, setBootstrapped] = useState(false);
 
+  /* -------------------- CORE INIT -------------------- */
   useEffect(() => {
     const init = async () => {
       try {
@@ -119,13 +123,19 @@ const App = () => {
           : remoteMessage.data;
 
       if (data.notificationType === 'call') {
-        showAndroidIncomingCallNotification(data);
+        await showAndroidIncomingCallNotification(data);
       } else {
-        onMessageReceived(remoteMessage);
+        await onMessageReceived(remoteMessage);
       }
     });
 
     return unsubscribe;
+  }, []);
+
+  /* -------------------- NOTIFEE ANSWER / DECLINE -------------------- */
+  useEffect(() => {
+    const unsubscribe = registerIncomingCallListeners();
+    return () => unsubscribe();
   }, []);
 
   if (!bootstrapped) {
@@ -138,6 +148,8 @@ const App = () => {
         <ColorSchemeProvider>
           <StatusBar translucent backgroundColor="transparent" />
           <AppProviders>
+            <ConnectionMonitor />
+
             <AppNavigator />
           </AppProviders>
         </ColorSchemeProvider>
