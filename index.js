@@ -1,67 +1,95 @@
-/**
- * @format
- */
-import 'react-native-get-random-values';
-import 'react-native-gesture-handler';
-
-import { AppRegistry } from 'react-native';
+import { AppRegistry, Platform } from 'react-native';
 import messaging from '@react-native-firebase/messaging';
-import notifee from '@notifee/react-native';
 
 import App from './App';
-import { name as appName } from './app.json';
-
 import { showAndroidIncomingCallNotification } from './src/fcm/Notifications';
-
+import { name as appName } from './app.json';
 import { getDB, insertCall } from './src/database/db';
 
-/* -------------------------------------------------------------------------- */
-/*                    🔴 FCM BACKGROUND MESSAGE HANDLER                        */
-/* -------------------------------------------------------------------------- */
 /**
- * Runs when:
- * - App is in background
- * - App is killed
- * - React tree is NOT mounted
+ * =====================================================
+ * 🔴 FCM BACKGROUND HANDLER
+ * =====================================================
+ * - Runs in a HEADLESS JS context
+ * - NO React lifecycle
+ * - NO sockets
+ * - NO navigation
+ * - DB + Notifications ONLY
  */
 messaging().setBackgroundMessageHandler(async remoteMessage => {
   try {
     if (!remoteMessage?.data) return;
 
-    const data =
-      typeof remoteMessage.data === 'string'
-        ? JSON.parse(remoteMessage.data)
-        : remoteMessage.data;
+    let parsedData;
 
-    /* -------------------- INCOMING CALL -------------------- */
-    if (data.notificationType === 'call') {
-      await showAndroidIncomingCallNotification(data);
+    if (typeof remoteMessage.data === 'string') {
+      parsedData = JSON.parse(remoteMessage.data);
+    } else {
+      parsedData = remoteMessage.data;
+    }
+
+    /* ================= INCOMING CALL ================= */
+
+    if (parsedData.notificationType === 'call') {
+      showAndroidIncomingCallNotification(parsedData);
       return;
     }
 
-    /* -------------------- CALL ENDED ----------------------- */
-    if (data.notificationType === 'CallEndedBySender') {
-      // 🔴 REMOVE incoming call notification
-      await notifee.cancelAllNotifications();
+    /* ================= CALL ENDED ================= */
+
+    if (parsedData.notificationType === 'CallEndedBySender') {
+      // Full-screen notification library removed
+      // Handle dismissal via your own notification system if needed
 
       const db = getDB();
       await insertCall(db, {
-        _id: data.callId,
-        callType: data.callType,
+        _id: parsedData.callId,
+        callType: parsedData.callType,
         date: new Date().toISOString(),
-        friend_id: data.friend_id,
-        senderId: data.senderId,
-        senderAvatar: data.picture,
-        titra_no: data.titra_no,
-        type: data.from ? 'answered' : 'answer',
-        callDuration: data.callDuration,
+        friend_id: parsedData.friend_id,
+        sender_name: '',
+        senderId: parsedData.senderId,
+        senderAvatar: parsedData.picture,
+        titra_no: parsedData.titra_no,
+        type: parsedData.from ? 'answered' : 'answer',
+        callDuration: parsedData.callDuration,
+      });
+
+      return;
+    }
+
+    /* ================= MISSED CALL ================= */
+
+    if (parsedData.notificationType === 'receiveMissedCallMessage') {
+      const parsedParams = JSON.parse(parsedData.params);
+
+      // Full-screen notification library removed
+      // Handle dismissal via your own notification system if needed
+
+      const db = getDB();
+      await insertCall(db, {
+        _id: parsedParams.callId,
+        callType: parsedParams.callType,
+        date: new Date().toISOString(),
+        friend_id: parsedParams.friend_id,
+        sender_name: '',
+        senderId: parsedParams.senderId,
+        senderAvatar: parsedParams.picture,
+        titra_no: parsedParams.titra_no,
+        type: 'Missed',
+        callDuration: '',
       });
     }
   } catch (error) {
-    console.log('❌ Background FCM error:', error);
+    console.log('❌ Background FCM handler error:', error);
   }
 });
 
-/* -------------------------------------------------------------------------- */
-
+/**
+ * =====================================================
+ * ✅ REGISTER ROOT APP
+ * =====================================================
+ * - Socket initialization happens INSIDE App.tsx
+ * - Foreground reconnect handled via AppState hook
+ */
 AppRegistry.registerComponent(appName, () => App);

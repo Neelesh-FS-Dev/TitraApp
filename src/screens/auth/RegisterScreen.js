@@ -1,138 +1,93 @@
-/* eslint-disable react/no-unstable-nested-components */
-import React, { useRef, useState } from 'react';
 import { useNavigation } from '@react-navigation/native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
-import {
-  ImageBackground,
-  Image,
-  Platform,
-  StyleSheet,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-
-import {
-  Text,
-  MaskInputText,
-  InputPassword,
-  Button,
-  AlreadyHaveAccount,
-  TermsAndConditions,
-  LoadingPage,
-} from '@src/components';
-
-import { API } from '@src/services/Api';
-import { storage, Token_KEY, User_KEY } from '@src/utills/storage';
-import { setCredentials } from '@src/redux/slices/authSlice';
-import { useAppDispatch } from '@src/redux/store/hooks';
-import { requestPermissionAndGetToken } from '@src/fcm/Notifications';
-import socketServices from '@src/services/socketService';
+import { useRef, useState } from 'react';
+import { useAppDispatch } from '../../redux/store/hooks';
 import useCustomTheme from '../../hooks/useCustomTheme';
 import { useSnackbar } from '../../utils/SnackbarProvider';
 import helper from '../../utils/helpers';
+import { requestPermissionAndGetToken } from '../../fcm/Notifications';
+import {
+  Image,
+  ImageBackground,
+  Platform,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { API } from '../../services/Api';
+import { storage, Token_KEY, User_KEY } from '../../utils/storage';
+import { setCredentials } from '../../redux/slices/authSlice';
+import socketServices from '../../services/socketService';
 import { strings } from '../../constants';
+import {
+  AlreadyHaveAccount,
+  Button,
+  InputPassword,
+  LoadingPage,
+  MaskInputText,
+  TermsAndConditions,
+  Text,
+} from '../../components';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { images } from '../../assets/images';
 import { FONTS } from '../../theme/GlobalStyle';
 
 const RegisterScreen = () => {
   const navigation = useNavigation();
-  const dispatch = useAppDispatch();
-
   const [confirmPassword, setConfirmPassword] = useState('');
   const [password, setPassword] = useState('');
-  const [phone, setPhone] = useState('+0 ');
   const [isAccepted, setIsAccepted] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-
-  const passwordRef = useRef(null);
   const confirmPasswordRef = useRef(null);
+  const [phone, setPhone] = useState('+0 ');
+  const passwordRef = useRef(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const dispatch = useAppDispatch();
 
   const { colors } = useCustomTheme();
   const { show } = useSnackbar();
-  const CustomTermsAndConditions = ({ checked, onPress, label }) => {
-    return (
-      <TouchableOpacity
-        style={styles.container1}
-        onPress={onPress}
-        activeOpacity={0.8}
-      >
-        <View
-          style={[
-            styles.checkbox,
-            {
-              borderColor: colors.Primary,
-              backgroundColor: checked ? colors.Primary : '#FFF',
-            },
-          ]}
-        />
-        <Text
-          text={label}
-          textStyle={[
-            FONTS.h14,
-            { color: colors.text, flexShrink: 1, marginLeft: 8 },
-          ]}
-        />
-      </TouchableOpacity>
-    );
-  };
+
   const handleRegisterUser = async () => {
     if (helper.isEmptyString(phone)) {
       show('Phone Number is Required');
-      return;
-    }
-
-    if (phone.length !== 15) {
+    } else if (phone.length !== 15) {
       show('Valid Phone Number is Required');
-      return;
-    }
-
-    if (!helper.isValidPassword(password)) {
+    } else if (!helper.isValidPassword(password)) {
       show(
         'Password must be at least 8 characters & include an uppercase, lowercase, digit, and special character.',
       );
-      return;
-    }
-
-    try {
-      setIsLoading(true);
-
-      const fcmToken = await requestPermissionAndGetToken();
-
-      const payload = {
-        phoneNumber: phone,
-        password,
-        fcmToken,
-        voipToken: '',
-        platform: Platform.OS,
-      };
-
-      const { data } = await API.registerUser(payload);
-      const { token, user } = data;
-
-      storage.setItem(Token_KEY, token);
-      storage.setItem(User_KEY, JSON.stringify(user));
-
-      dispatch(setCredentials(user));
-
-      socketServices.emit('register', {
-        userId: user?._id,
-        fcmToken,
-        existingUser: user,
-      });
-
-      navigation.reset({
-        index: 0,
-        routes: [{ name: strings.BottomTab }],
-      });
-    } catch (error) {
-      const msg =
-        error?.response?.data?.message ||
-        error?.message ||
-        'Something went wrong!';
-      show(msg);
-    } finally {
-      setIsLoading(false);
+    } else {
+      try {
+        const fcmToken = await requestPermissionAndGetToken();
+        setIsLoading(true);
+        const payload = {
+          phoneNumber: phone,
+          password: password,
+          fcmToken: fcmToken,
+          voipToken: '',
+          platform: Platform.OS,
+        };
+        const { data } = await API.registerUser(payload);
+        const { token, user } = data;
+        storage.setItem(Token_KEY, token);
+        storage.setItem(User_KEY, JSON.stringify(user));
+        dispatch(setCredentials(user));
+        socketServices.emit('register', {
+          userId: user?._id,
+          fcmToken,
+          existingUser: user,
+        });
+        navigation.reset({
+          index: 0,
+          routes: [{ name: strings.BottomTab }],
+        });
+      } catch (error) {
+        const msg =
+          error?.response?.data?.message ||
+          error?.message ||
+          'Something went wrong!';
+        show(msg);
+      } finally {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -156,7 +111,6 @@ const RegisterScreen = () => {
   return (
     <View style={styles.container}>
       <LoadingPage visible={isLoading} />
-
       <KeyboardAwareScrollView
         keyboardShouldPersistTaps="handled"
         enableOnAndroid
@@ -169,7 +123,6 @@ const RegisterScreen = () => {
         >
           <View style={styles.content}>
             <View style={styles.flex} />
-
             <View style={styles.inputContainer}>
               <View style={styles.inputView}>
                 <MaskInputText
@@ -184,14 +137,16 @@ const RegisterScreen = () => {
                     />
                   }
                 />
-
                 <TouchableOpacity
                   hitSlop={styles.hitSlop}
                   onPress={handleGenerateNumberForMe}
                 >
                   <Text
                     text={strings.generate_Number}
-                    textStyle={[FONTS.h12, { color: colors.Primary }]}
+                    textStyle={StyleSheet.flatten([
+                      FONTS.h12,
+                      { color: colors.Primary },
+                    ])}
                   />
                 </TouchableOpacity>
 
@@ -210,7 +165,6 @@ const RegisterScreen = () => {
                   }
                   returnKeyType="next"
                 />
-
                 <InputPassword
                   value={confirmPassword}
                   reference={confirmPasswordRef}
@@ -226,21 +180,23 @@ const RegisterScreen = () => {
                   }
                   returnKeyType="done"
                 />
-
-                <CustomTermsAndConditions
+                <TermsAndConditions
                   label={strings.terms}
                   checked={isAccepted}
-                  onPress={() => setIsAccepted(!isAccepted)}
+                  onPress={() => {
+                    setIsAccepted(!isAccepted);
+                  }}
                 />
 
                 <Button
-                  // isDisabled={isAccepted}
+                  isDisabled={!isAccepted}
                   text={strings.create_Account}
                   onPress={handleRegisterUser}
                 />
-
                 <AlreadyHaveAccount
-                  onSignInPress={() => navigation.goBack()}
+                  onSignInPress={() => {
+                    navigation.goBack();
+                  }}
                   containerStyle={styles.signUpContainer}
                 />
               </View>
@@ -261,16 +217,14 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
+
   loginBackground: {
     flex: 1,
   },
   content: {
     flex: 1,
   },
-  contentContainerStyle: {
-    flex: 1,
-    backgroundColor: '#FFF',
-  },
+  contentContainerStyle: { flex: 1, backgroundColor: '#FFF' },
   inputContainer: {
     flex: 0.9,
   },
@@ -286,16 +240,5 @@ const styles = StyleSheet.create({
   },
   signUpContainer: {
     marginTop: 20,
-  },
-  container1: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: 16,
-  },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderWidth: 1.5,
-    borderRadius: 4,
   },
 });

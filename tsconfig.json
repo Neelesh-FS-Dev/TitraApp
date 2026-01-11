@@ -26,7 +26,25 @@
     "src/services/useSocketAppState.js",
     "src/utils/storage.js",
     "src/screens/chatTwo/components/OperationView.js",
-    "src/screens/chatTwo/components/OperationView.js"
+    "src/screens/chatTwo/components/OperationView.js",
+    "src/constants/Config.js",
+    "src/constants/logoutCleanup.js",
+    "src/navigation/AppStack.tjs",
+    "src/errorHandling/ErrorBoundary.js",
+    "src/hooks/useDatabase.js",
+    "src/screens/auth/TitraLogo.js",
+    "src/screens/auth/GetStartedScreen.js",
+    "src/navigation/AuthStack.js",
+    "src/screens/calls/CallScreen.js",
+    "src/screens/chatTwo/ViewChatProfile.js",
+    "src/screens/calls/ActiveCallScreen.js",
+    "src/screens/settings/SettingScreen.js",
+    "src/screens/settings/components/SettingList.js",
+    "src/screens/calls/components/FlatListComponent.js",
+    "src/screens/settings/components/FlatListComponent.js",
+    "src/screens/settings/ChangeLanguageScreen.js",
+    "src/screens/settings/ChangeThemeScreen.js",
+    "src/services/SocketListenerManager.JS"
   ],
   "exclude": ["**/node_modules", "**/Pods"]
 }

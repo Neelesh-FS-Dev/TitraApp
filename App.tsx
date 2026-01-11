@@ -1,174 +1,248 @@
-import 'react-native-get-random-values';
-import React, { useEffect, useState, useMemo } from 'react';
-import { StatusBar, LogBox } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { NavigationContainer } from '@react-navigation/native';
-import messaging from '@react-native-firebase/messaging';
-
-// State & Data
-import { Provider as ReduxProvider } from 'react-redux';
-import { PersistGate } from 'redux-persist/integration/react';
-import { store, persistor } from './src/redux/store/store';
-import * as Database from './src/database/db';
-
-// Contexts
-import { AuthProvider } from './src/context/AuthContext';
-import { SocketProvider } from './src/context/SocketContext';
-import { CallProvider } from './src/context/CallContext';
+import { useEffect, useState } from 'react';
+import { useDatabase } from './src/hooks/useDatabase';
+import socketServices from './src/services/socketService';
 import {
-  ColorSchemeProvider,
-  useColorScheme,
-} from './src/hooks/useColorScheme';
-import { SnackbarProvider } from './src/utils/SnackbarProvider';
-
-// Infrastructure
-import AppNavigator from './src/navigation/AppNavigator';
-import NetworkService from './src/services/network';
-import AppStateManager from './src/services/appStateManager';
-import LoadingScreen from './src/components/LoadingScreen';
-import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
-import { lightTheme, darkTheme } from './src/theme/Theme';
-
-// Notifications
+  getInitialNotification,
+  onMessage,
+  onNotificationOpenedApp,
+} from '@react-native-firebase/messaging';
 import {
   onMessageReceived,
   showAndroidIncomingCallNotification,
-  registerIncomingCallListeners,
 } from './src/fcm/Notifications';
+import { Platform, StyleSheet, View } from 'react-native';
+import { getDB, insertCall } from './src/database/db';
+import notifee, { EventType } from '@notifee/react-native';
+import NavigationService from '@src/navigation/NavigationService';
+import { Notification_KEY, storage } from './src/utils/storage';
+import { messaging } from './src/constants/Config';
+import { Provider } from 'react-redux';
+import { store } from './src/redux/store/store';
+import MainStack from './src/navigation/AppStack';
 
-LogBox.ignoreLogs([
-  'Require cycle:',
-  'Non-serializable values were found in the navigation state',
-]);
+export default function App() {
+  const [appReady, setAppReady] = useState(false);
 
-/* -------------------------------------------------------------------------- */
-/*                               PROVIDERS                                    */
-/* -------------------------------------------------------------------------- */
+  // Initialize database
+  useDatabase();
 
-const AppProviders = ({ children }) => {
-  const { colorScheme } = useColorScheme();
-
-  const theme = useMemo(
-    () => (colorScheme === 'dark' ? darkTheme : lightTheme),
-    [colorScheme],
-  );
-
-  return (
-    <ReduxProvider store={store}>
-      <PersistGate
-        loading={<LoadingScreen message="Restoring session..." />}
-        persistor={persistor}
-      >
-        <AuthProvider>
-          <SocketProvider>
-            <CallProvider>
-              <NavigationContainer theme={theme}>
-                <SnackbarProvider>
-                  {children}
-                  <IncomingCallOverlay />
-                </SnackbarProvider>
-              </NavigationContainer>
-            </CallProvider>
-          </SocketProvider>
-        </AuthProvider>
-      </PersistGate>
-    </ReduxProvider>
-  );
-};
-
-/* -------------------------------------------------------------------------- */
-/*                                   APP                                      */
-/* -------------------------------------------------------------------------- */
-
-const App = () => {
-  const [bootstrapped, setBootstrapped] = useState(false);
-
-  /* -------------------- CORE INIT -------------------- */
+  // Socket initialization
   useEffect(() => {
-    const init = async () => {
-      console.log('🚀 App bootstrap started');
-
-      try {
-        NetworkService.initialize();
-        console.log('🌐 NetworkService initialized');
-
-        AppStateManager.initialize();
-        console.log('📱 AppStateManager initialized');
-
-        const db = await Database.initDB();
-        await Database.createTables(db);
-
-        // Only call createIndexes if it exists
-        if (typeof Database.createIndexes === 'function') {
-          await Database.createIndexes(db);
-          console.log('📇 Database indexes created');
-        }
-
-        console.log('💾 Database ready');
-      } catch (e) {
-        console.error('❌ Critical Boot Error:', e);
-      } finally {
-        console.log('✅ App bootstrap complete');
-        setBootstrapped(true);
-      }
-    };
-
-    init();
-
-    return () => {
-      console.log('🧹 App cleanup');
-      NetworkService.cleanup();
-      AppStateManager.cleanup();
-      // Close database connection on unmount
-      Database.closeDB().catch(err =>
-        console.error('Error closing database:', err),
-      );
-    };
+    socketServices.initializeSocket();
+    setAppReady(true);
   }, []);
 
-  /* -------------------- FOREGROUND FCM -------------------- */
+  // Foreground FCM messages
   useEffect(() => {
-    const unsubscribe = messaging().onMessage(async remoteMessage => {
-      if (!remoteMessage?.data) return;
+    const unsubscribe = onMessage(messaging, async remoteMessage => {
+      if (!remoteMessage) return;
 
-      const data =
+      const parsedData =
         typeof remoteMessage.data === 'string'
           ? JSON.parse(remoteMessage.data)
           : remoteMessage.data;
 
-      if (data.notificationType === 'call') {
-        await showAndroidIncomingCallNotification(data);
-      } else {
-        await onMessageReceived(remoteMessage);
+      if (parsedData?.notificationType === 'call') {
+        showAndroidIncomingCallNotification(parsedData);
+        return;
+      }
+
+      if (parsedData?.notificationType === 'CallEndedBySender') {
+        if (Platform.OS === 'android') {
+          // RNNotificationCall.hideNotification();
+        }
+
+        const db = getDB();
+        await insertCall(db, {
+          _id: parsedData?.callId,
+          callType: parsedData?.callType,
+          date: String(new Date()),
+          friend_id: parsedData?.friend_id,
+          sender_name: '',
+          senderId: parsedData?.senderId,
+          senderAvatar: parsedData?.picture,
+          titra_no: parsedData?.titra_no,
+          type: parsedData?.from ? 'answered' : 'answer',
+          callDuration: parsedData?.callDuration,
+        });
+        return;
+      }
+
+      if (parsedData?.notificationType === 'receiveMissedCallMessage') {
+        const params = JSON.parse(parsedData.params);
+
+        if (Platform.OS === 'android') {
+          // RNNotificationCall.hideNotification();
+          onMessageReceived(remoteMessage);
+        }
+
+        const db = getDB();
+        await insertCall(db, {
+          _id: params?.callId,
+          callType: params?.callType,
+          date: String(new Date()),
+          friend_id: params?.friend_id,
+          sender_name: '',
+          senderId: params?.senderId,
+          senderAvatar: params?.picture,
+          titra_no: params?.titra_no,
+          type: 'Missed',
+          callDuration: '',
+        });
+        return;
+      }
+
+      onMessageReceived(remoteMessage);
+    });
+
+    return unsubscribe;
+  }, []);
+
+  // Notifee foreground press
+  useEffect(() => {
+    const unsubscribe = notifee.onForegroundEvent(({ type, detail }) => {
+      if (type !== EventType.PRESS) return;
+
+      const { screen, params, notificationType } =
+        detail.notification?.data || {};
+
+      if (!screen) return;
+
+      const parsedData =
+        typeof params === 'string' ? JSON.parse(params) : params;
+
+      if (notificationType === 'Chat') {
+        NavigationService.navigate(screen, {
+          chatData: {
+            friend_id: parsedData?.senderId,
+            friend_name: parsedData?.senderName,
+            my_Id: parsedData?.receiverId,
+            my_name: parsedData?.receiverName,
+            roomId: parsedData?.receiverId + '_' + parsedData?.senderId,
+            titra_no: parsedData?.senderName,
+            picture: parsedData?.senderAvatar,
+          },
+        });
+      }
+
+      if (notificationType === 'Reaction') {
+        NavigationService.navigate(screen, {
+          chatData: {
+            friend_id: parsedData?.receiverId,
+            friend_name: parsedData?.receiverName,
+            my_Id: parsedData?.senderId,
+            my_name: parsedData?.senderName,
+            roomId: parsedData?.senderId + '_' + parsedData?.receiverId,
+            titra_no: parsedData?.senderName,
+            picture: parsedData?.receiverAvatar,
+          },
+        });
       }
     });
 
     return unsubscribe;
   }, []);
 
-  /* -------------------- NOTIFEE ANSWER / DECLINE -------------------- */
+  // Background notification tap
   useEffect(() => {
-    const unsubscribe = registerIncomingCallListeners();
-    return () => unsubscribe();
+    onNotificationOpenedApp(messaging, remoteMessage => {
+      if (!remoteMessage?.data?.screen) return;
+
+      const { screen, params, notificationType } = remoteMessage.data;
+      const parsedData =
+        typeof params === 'string' ? JSON.parse(params) : params;
+
+      if (notificationType === 'Chat') {
+        NavigationService.navigate(screen, {
+          chatData: {
+            friend_id: parsedData?.senderId,
+            friend_name: parsedData?.senderName,
+            my_Id: parsedData?.receiverId,
+            my_name: parsedData?.receiverName,
+            roomId: parsedData?.receiverId + '_' + parsedData?.senderId,
+            titra_no: parsedData?.senderName,
+            picture: parsedData?.senderAvatar,
+          },
+        });
+      }
+
+      if (notificationType === 'Reaction') {
+        NavigationService.navigate(screen, {
+          chatData: {
+            friend_id: parsedData?.receiverId,
+            friend_name: parsedData?.receiverName,
+            my_Id: parsedData?.senderId,
+            my_name: parsedData?.senderName,
+            roomId: parsedData?.senderId + '_' + parsedData?.receiverId,
+            titra_no: parsedData?.senderName,
+            picture: parsedData?.receiverAvatar,
+          },
+        });
+      }
+    });
   }, []);
 
-  if (!bootstrapped) {
-    return <LoadingScreen message="Initializing services..." />;
-  }
+  // Kill state notification
+  useEffect(() => {
+    getInitialNotification(messaging).then(async remoteMessage => {
+      if (!remoteMessage?.data) return;
+
+      const lastId = await storage.getItem(Notification_KEY);
+      if (lastId === remoteMessage.messageId) return;
+
+      if (remoteMessage.messageId) {
+        storage.setItem(Notification_KEY, remoteMessage.messageId);
+      }
+
+      const { screen, params, notificationType } = remoteMessage.data;
+      if (!screen) return;
+
+      const parsedData =
+        typeof params === 'string' ? JSON.parse(params) : params;
+
+      setTimeout(() => {
+        if (notificationType === 'Chat') {
+          NavigationService.navigate(screen, {
+            chatData: {
+              friend_id: parsedData?.senderId,
+              friend_name: parsedData?.senderName,
+              my_Id: parsedData?.receiverId,
+              my_name: parsedData?.receiverName,
+              roomId: parsedData?.receiverId + '_' + parsedData?.senderId,
+              titra_no: parsedData?.senderName,
+              picture: parsedData?.senderAvatar,
+            },
+          });
+        }
+
+        if (notificationType === 'Reaction') {
+          NavigationService.navigate(screen, {
+            chatData: {
+              friend_id: parsedData?.receiverId,
+              friend_name: parsedData?.receiverName,
+              my_Id: parsedData?.senderId,
+              my_name: parsedData?.senderName,
+              roomId: parsedData?.senderId + '_' + parsedData?.receiverId,
+              titra_no: parsedData?.senderName,
+              picture: parsedData?.receiverAvatar,
+            },
+          });
+        }
+      }, 1500);
+    });
+  }, []);
+
+  if (!appReady) return null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <ColorSchemeProvider>
-          <StatusBar translucent backgroundColor="transparent" />
-          <AppProviders>
-            <AppNavigator />
-          </AppProviders>
-        </ColorSchemeProvider>
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
+    <Provider store={store}>
+      <View style={styles.container}>
+        <MainStack />
+      </View>
+    </Provider>
   );
-};
+}
 
-export default App;
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+});
