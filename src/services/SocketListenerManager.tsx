@@ -1,159 +1,138 @@
-// import { useEffect, useRef } from 'react';
-// import socketServices from '@src/services/socketService';
-// import {
-//   saveMessages,
-//   updateMessage,
-//   updateAllMessagesStatus,
-//   updateMessageReaction,
-//   getDB,
-//   insertCall,
-// } from '@src/database/database';
-// import { Message } from '@src/types/chat';
-// import { useAppSelector } from '@src/redux/store/hooks';
-// import { RootState } from '@src/redux/store/store';
-// import helper from '@src/utills/Helper';
-// import RNNotificationCall from 'react-native-full-screen-notification-incoming-call';
-// import { Platform } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
+import { useAppSelector } from '../redux/store/hooks';
+import {
+  getDB,
+  insertCall,
+  saveMessages,
+  updateAllMessagesStatus,
+  updateMessage,
+  updateMessageReaction,
+} from '../database/db';
+import socketServices from './socketService';
+import helpers from '../utils/helpers';
 
-// const SocketListenerManager = () => {
-//   const { user } = useAppSelector((state: RootState) => state.auth);
-//   const isInitialized = useRef(false); // 👈 Flag to avoid double-registration
+const SocketListenerManager = () => {
+  const { user } = useAppSelector(state => state.auth);
+  const isInitialized = useRef(false); // Flag to avoid double-registration
 
-//   useEffect(() => {
-//     if (!user || isInitialized.current) {
-//       return;
-//     }
+  useEffect(() => {
+    if (!user || isInitialized.current) {
+      return;
+    }
 
-//     isInitialized.current = true; // ✅ Set flag to true
+    isInitialized.current = true;
 
-//     // 1. Receive Message
-//     const handleReceiveMessage = async (msg: Message) => {
-//       const roomId = `${msg.receiverId}_${msg.senderId}`;
-//       const messageToSave = { ...msg, roomId };
+    // 1. Receive Message
+    const handleReceiveMessage = async msg => {
+      const roomId = `${msg.receiverId}_${msg.senderId}`;
+      const messageToSave = { ...msg, roomId };
 
-//       try {
-//         const db = getDB();
-//         await saveMessages(db, messageToSave);
+      try {
+        const db = getDB();
+        await saveMessages(db, messageToSave);
 
-//         // Emit status update after successful save
-//         socketServices.emit('messageStatusUpdate', {
-//           messageId: msg?._id,
-//           receiverId: msg?.receiverId,
-//           status: 'delivered',
-//           senderId: msg?.senderId,
-//         });
-//       } catch (e) {
-//         console.error('💥 Error saving message:', e);
-//       }
-//     };
+        // Emit status update after successful save
+        socketServices.emit('messageStatusUpdate', {
+          messageId: msg && msg._id,
+          receiverId: msg && msg.receiverId,
+          status: 'delivered',
+          senderId: msg && msg.senderId,
+        });
+      } catch (e) {
+        console.error('💥 Error saving message:', e);
+      }
+    };
 
-//     // Other handlers
-//     const handleUpdateMessageStatus = ({
-//       messageId,
-//       status,
-//     }: {
-//       messageId: string;
-//       status: string;
-//     }) => {
-//       const db = getDB();
-//       updateMessage(db, { _id: messageId, msgStatus: status });
-//     };
+    const handleUpdateMessageStatus = ({ messageId, status }) => {
+      const db = getDB();
+      updateMessage(db, { _id: messageId, msgStatus: status });
+    };
 
-//     const handleUpdateAllMessageStatus = ({
-//       senderId,
-//       receiverId,
-//       status,
-//     }: {
-//       senderId: string;
-//       receiverId: string;
-//       status: string;
-//     }) => {
-//       const db = getDB();
-//       updateAllMessagesStatus(db, {
-//         roomId: `${receiverId}_${senderId}`,
-//         receiverId: senderId,
-//         msgStatus: status,
-//       });
-//     };
+    const handleUpdateAllMessageStatus = ({ senderId, receiverId, status }) => {
+      updateAllMessagesStatus({
+        roomId: `${receiverId}_${senderId}`,
+        receiverId: senderId,
+        msgStatus: status,
+      });
+    };
 
-//     const handleUpdateMessageReaction = ({
-//       messageId,
-//       reaction,
-//     }: {
-//       messageId: string;
-//       reaction: string;
-//     }) => {
-//       const db = getDB();
-//       updateMessageReaction(db, { _id: messageId, reaction: reaction });
-//     };
+    const handleUpdateMessageReaction = ({ messageId, reaction }) => {
+      const db = getDB();
+      updateMessageReaction(db, { _id: messageId, reaction });
+    };
 
-//     const handleDeleteMessage = ({ messageIds }: { messageIds: string[] }) =>
-//       helper.deleteMessage(messageIds);
+    const handleDeleteMessage = ({ messageIds }) => {
+      helpers.deleteMessage(messageIds);
+    };
 
-//     const handlePing = () => socketServices.emit('pong');
-//     const handleCallEndedBySender = async call => {
-//       if (Platform.OS == 'android') {
-//         RNNotificationCall.hideNotification();
-//       }
-//       const db = getDB();
-//       await insertCall(db, {
-//         _id: call?.callId,
-//         callType: call?.callType,
-//         date: String(call?.date),
-//         friend_id: call?.friend_id,
-//         sender_name: '',
-//         senderId: call?.senderId,
-//         senderAvatar: call?.picture,
-//         titra_no: call?.titra_no,
-//         type: call?.from ? 'answered' : 'answer',
-//         callDuration: call?.callDuration,
-//       });
-//     };
+    const handlePing = () => {
+      socketServices.emit('pong');
+    };
 
-//     const handleMissedCall = async call => {
-//       if (Platform.OS == 'android') {
-//         RNNotificationCall.hideNotification();
-//       }
+    const handleCallEndedBySender = async call => {
+      //   if (Platform.OS === 'android') {
+      //     RNNotificationCall.hideNotification();
+      //   }
 
-//       const db = getDB();
-//       await insertCall(db, {
-//         _id: call?.callId,
-//         callType: call?.callType,
-//         date: String(call?.date),
-//         friend_id: call?.friend_id,
-//         sender_name: '',
-//         senderId: call?.senderId,
-//         senderAvatar: call?.picture,
-//         titra_no: call?.titra_no,
-//         type: 'Missed',
-//         callDuration: '',
-//       });
-//     };
+      const db = getDB();
+      await insertCall({
+        _id: call && call.callId,
+        callType: call && call.callType,
+        date: String(call && call.date),
+        friend_id: call && call.friend_id,
+        sender_name: '',
+        senderId: call && call.senderId,
+        senderAvatar: call && call.picture,
+        titra_no: call && call.titra_no,
+        type: call && call.from ? 'answered' : 'answer',
+        callDuration: call && call.callDuration,
+      });
+    };
 
-//     socketServices.on('receiveMessage', handleReceiveMessage);
-//     socketServices.on('messageStatusUpdated', handleUpdateMessageStatus);
-//     socketServices.on('allMessageSeen', handleUpdateAllMessageStatus);
-//     socketServices.on('updateReaction', handleUpdateMessageReaction);
-//     socketServices.on('deleteMessages', handleDeleteMessage);
-//     socketServices.on('ping', handlePing);
-//     socketServices.on('CallEndedBySender', handleCallEndedBySender);
-//     socketServices.on('receiveMissedCallMessage', handleMissedCall);
+    const handleMissedCall = async call => {
+      //   if (Platform.OS === 'android') {
+      //     RNNotificationCall.hideNotification();
+      //   }
 
-//     // Cleanup function (only if component unmounts)
-//     return () => {
-//       socketServices.off('receiveMessage', handleReceiveMessage);
-//       socketServices.off('messageStatusUpdated', handleUpdateMessageStatus);
-//       socketServices.off('allMessageSeen', handleUpdateAllMessageStatus);
-//       socketServices.off('updateReaction', handleUpdateMessageReaction);
-//       socketServices.off('deleteMessages', handleDeleteMessage);
-//       socketServices.off('ping', handlePing);
-//       socketServices.off('CallEndedBySender', handleCallEndedBySender);
-//       socketServices.off('receiveMissedCallMessage', handleMissedCall);
-//       isInitialized.current = false;
-//     };
-//   }, [user?._id]);
+      const db = getDB();
+      await insertCall({
+        _id: call && call.callId,
+        callType: call && call.callType,
+        date: String(call && call.date),
+        friend_id: call && call.friend_id,
+        sender_name: '',
+        senderId: call && call.senderId,
+        senderAvatar: call && call.picture,
+        titra_no: call && call.titra_no,
+        type: 'Missed',
+        callDuration: '',
+      });
+    };
 
-//   return null;
-// };
+    socketServices.on('receiveMessage', handleReceiveMessage);
+    socketServices.on('messageStatusUpdated', handleUpdateMessageStatus);
+    socketServices.on('allMessageSeen', handleUpdateAllMessageStatus);
+    socketServices.on('updateReaction', handleUpdateMessageReaction);
+    socketServices.on('deleteMessages', handleDeleteMessage);
+    socketServices.on('ping', handlePing);
+    socketServices.on('CallEndedBySender', handleCallEndedBySender);
+    socketServices.on('receiveMissedCallMessage', handleMissedCall);
 
-// export default SocketListenerManager;
+    return () => {
+      socketServices.off('receiveMessage', handleReceiveMessage);
+      socketServices.off('messageStatusUpdated', handleUpdateMessageStatus);
+      socketServices.off('allMessageSeen', handleUpdateAllMessageStatus);
+      socketServices.off('updateReaction', handleUpdateMessageReaction);
+      socketServices.off('deleteMessages', handleDeleteMessage);
+      socketServices.off('ping', handlePing);
+      socketServices.off('CallEndedBySender', handleCallEndedBySender);
+      socketServices.off('receiveMissedCallMessage', handleMissedCall);
+      isInitialized.current = false;
+    };
+  }, [user && user._id]);
+
+  return null;
+};
+
+export default SocketListenerManager;

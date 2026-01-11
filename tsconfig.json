@@ -22,7 +22,11 @@
     "src/hooks/useImage.js",
     "src/screens/chatTwo/components/ReactionContainer.js",
     "src/hooks/useColorScheme.js",
-    "src/screens/chatTwo/components/CustomChatFooter.js"
+    "src/screens/chatTwo/components/CustomChatFooter.js",
+    "src/services/useSocketAppState.js",
+    "src/utils/storage.js",
+    "src/screens/chatTwo/components/OperationView.js",
+    "src/screens/chatTwo/components/OperationView.js"
   ],
   "exclude": ["**/node_modules", "**/Pods"]
 }

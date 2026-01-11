@@ -6,75 +6,57 @@ import React, {
   useCallback,
 } from 'react';
 import WSService from '../api/websocket';
-
+import { useSelector } from 'react-redux';
 const SocketContext = createContext(null);
 
 export const SocketProvider = ({ children }) => {
   const [isConnected, setIsConnected] = useState(false);
-  const [lastMessage, setLastMessage] = useState(null);
+  const { user, token } = useSelector(state => state.auth);
 
-  const handleConnect = useCallback(() => {
-    setIsConnected(true);
-  }, []);
+  useEffect(() => {
+    if (user && token) {
+      WSService.setRegisterPayload({
+        userId: user._id,
+        fcmToken: '',
+        existingUser: user,
+      });
 
-  const handleDisconnect = useCallback(() => {
-    setIsConnected(false);
-  }, []);
+      WSService.connect();
+    }
+  }, [user?._id, token]);
 
-  const handleSocketEvent = useCallback((event, data) => {
-    console.log('📥 Socket event:', event, data);
+  useEffect(() => {
+    console.log('🧠 SocketProvider mounted');
 
-    setLastMessage({
-      type: event,
-      data,
-      timestamp: Date.now(),
-    });
+    const handleConnect = () => {
+      console.log('🟢 SocketProvider received CONNECT');
+      setIsConnected(true);
+    };
+
+    const handleDisconnect = reason => {
+      console.log('🔴 SocketProvider received DISCONNECT:', reason);
+      setIsConnected(false);
+    };
+
+    WSService.on('connect', handleConnect);
+    WSService.on('disconnect', handleDisconnect);
+
+    setIsConnected(WSService.isConnected());
+
+    return () => {
+      console.log('🧠 SocketProvider unmounted');
+      WSService.off('connect');
+      WSService.off('disconnect');
+    };
   }, []);
 
   const emitEvent = useCallback((event, data) => {
-    console.log(`📤 emitEvent(${event})`, data);
+    console.log('📡 SocketProvider.emitEvent()', event);
     WSService.emit(event, data);
   }, []);
 
-  useEffect(() => {
-    let socket;
-
-    (async () => {
-      socket = await WSService.connect();
-      if (!socket) return;
-
-      socket.on('connect', handleConnect);
-      socket.on('disconnect', handleDisconnect);
-
-      [
-        'receiveMessage',
-        'messageStatusUpdated',
-        'deleteMessages',
-        'allMessageSeen',
-        'updateReaction',
-        'typing',
-        'userOnline',
-        'userOffline',
-        'friendOnline',
-      ].forEach(event => {
-        socket.on(event, data => handleSocketEvent(event, data));
-      });
-    })();
-
-    return () => {
-      if (!socket) return;
-      socket.removeAllListeners();
-    };
-  }, [handleConnect, handleDisconnect, handleSocketEvent]);
-
   return (
-    <SocketContext.Provider
-      value={{
-        emitEvent,
-        lastMessage,
-        isConnected,
-      }}
-    >
+    <SocketContext.Provider value={{ emitEvent, isConnected }}>
       {children}
     </SocketContext.Provider>
   );

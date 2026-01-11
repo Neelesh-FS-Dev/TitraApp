@@ -29,9 +29,8 @@ import AppStateManager from './src/services/appStateManager';
 import LoadingScreen from './src/components/LoadingScreen';
 import IncomingCallOverlay from './src/screens/call/IncomingCallOverlay';
 import { lightTheme, darkTheme } from './src/theme/Theme';
-import ConnectionMonitor from './src/components/ConnectionMonitor';
 
-// 🔔 Notifications (NOTIFEE BASED)
+// Notifications
 import {
   onMessageReceived,
   showAndroidIncomingCallNotification,
@@ -49,6 +48,7 @@ LogBox.ignoreLogs([
 
 const AppProviders = ({ children }) => {
   const { colorScheme } = useColorScheme();
+
   const theme = useMemo(
     () => (colorScheme === 'dark' ? darkTheme : lightTheme),
     [colorScheme],
@@ -66,7 +66,6 @@ const AppProviders = ({ children }) => {
               <NavigationContainer theme={theme}>
                 <SnackbarProvider>
                   {children}
-                  {/* Optional UI overlay for in-app calls */}
                   <IncomingCallOverlay />
                 </SnackbarProvider>
               </NavigationContainer>
@@ -88,18 +87,29 @@ const App = () => {
   /* -------------------- CORE INIT -------------------- */
   useEffect(() => {
     const init = async () => {
+      console.log('🚀 App bootstrap started');
+
       try {
         NetworkService.initialize();
+        console.log('🌐 NetworkService initialized');
+
         AppStateManager.initialize();
+        console.log('📱 AppStateManager initialized');
 
         const db = await Database.initDB();
         await Database.createTables(db);
-        await Database.createIndexes(db);
 
-        console.log('✅ Core systems online');
+        // Only call createIndexes if it exists
+        if (typeof Database.createIndexes === 'function') {
+          await Database.createIndexes(db);
+          console.log('📇 Database indexes created');
+        }
+
+        console.log('💾 Database ready');
       } catch (e) {
         console.error('❌ Critical Boot Error:', e);
       } finally {
+        console.log('✅ App bootstrap complete');
         setBootstrapped(true);
       }
     };
@@ -107,8 +117,13 @@ const App = () => {
     init();
 
     return () => {
+      console.log('🧹 App cleanup');
       NetworkService.cleanup();
       AppStateManager.cleanup();
+      // Close database connection on unmount
+      Database.closeDB().catch(err =>
+        console.error('Error closing database:', err),
+      );
     };
   }, []);
 

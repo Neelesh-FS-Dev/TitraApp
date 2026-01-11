@@ -1,118 +1,183 @@
 import io from 'socket.io-client';
-import { SERVER_URL } from '../constants/Config';
 import { storage, Token_KEY } from '../utils/storage';
+import { SERVER_URL } from '../constants/Config';
+
+const getAuthToken = () => storage.getItem(Token_KEY);
 
 class WSService {
   constructor() {
     this.socket = null;
-    this.listeners = new Map(); // Store listeners to re-attach if socket restarts
+
+    this.isConnecting = false;
+    this.isManualDisconnect = false;
+
+    this.reconnectAttempts = 0;
+    this.maxReconnectAttempts = Infinity;
+
+    this.reconnectDelay = 1000; // base delay
+    this.maxReconnectDelay = 10000;
+
+    this.reconnectTimer = null;
   }
 
-  /**
-   * Configuration for the socket instance
-   */
-  get _socketConfig() {
-    const token = storage.getItem(Token_KEY);
-    return {
-      transports: ['websocket'],
-      auth: { token },
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 1000,
-      reconnectionDelayMax: 5000,
-      timeout: 20000,
-    };
-  }
+  /* ================= INIT ================= */
 
-  connect() {
-    if (this.socket) return;
+  initializeSocket = async () => {
+    try {
+      const token = getAuthToken();
+      if (!token) {
+        console.log('Socket init skipped: token missing');
+        this.isConnecting = false;
+        return;
+      }
 
-    this.socket = io(SERVER_URL, this._socketConfig);
+      if (this.socket?.connected || this.isConnecting) return;
 
-    if (!this.socket) return; // safety
+      this.isConnecting = true;
+      this.isManualDisconnect = false;
 
-    this._setupLifecycleEvents();
-    this._restoreListeners();
-  }
+      // Cleanup old socket
+      if (this.socket) {
+        this.socket.removeAllListeners();
+        this.socket.disconnect();
+        this.socket = null;
+      }
 
-  _setupLifecycleEvents() {
-    if (!this.socket) return; // FIX: socket may be null
+      this.socket = io(SERVER_URL, {
+        transports: ['websocket'],
+        forceNew: true,
+        timeout: 10000,
+        reconnection: false, // manual reconnection
+        auth: { token },
+      });
 
-    this.socket.removeAllListeners(); // FIX: avoid duplicate listeners
+      this.setupEventListeners();
+    } catch (err) {
+      console.log('Socket initialization error:', err);
+      this.isConnecting = false;
+      this.handleReconnection(false);
+    }
+  };
+
+  /* ================= EVENTS ================= */
+
+  setupEventListeners = () => {
+    if (!this.socket) return;
 
     this.socket.on('connect', () => {
-      console.log('🚀 Connected:', this.socket.id);
+      console.log('✅ Socket connected');
+      this.isConnecting = false;
+      this.reconnectAttempts = 0;
+      this.clearReconnectTimer();
     });
 
-    this.socket.on('connect_error', error => {
-      console.error('❌ Connection Error:', error.message);
-      // If error is "unauthorized", you might want to trigger a logout or token refresh
-      if (error.message === 'xhr poll error') {
-        // Handle specific server-down scenarios
-      }
+    this.socket.on('connect_error', err => {
+      console.log('❌ Socket connect error:', err.message);
+      this.isConnecting = false;
+      this.handleReconnection(false); // backoff
     });
 
     this.socket.on('disconnect', reason => {
-      console.warn('🔌 Disconnected:', reason);
-      if (reason === 'io server disconnect') {
-        // Server kicked us out, we need to manually reconnect
-        this.socket.connect();
+      console.log('⚠️ Socket disconnected:', reason);
+      this.isConnecting = false;
+
+      // Immediate reconnect on unexpected disconnect
+      if (!this.isManualDisconnect) {
+        this.clearReconnectTimer();
+        this.reconnectAttempts = 0;
+        this.initializeSocket();
       }
     });
-  }
 
-  /**
-   * PUBLIC METHODS
-   */
+    this.socket.on('error', err => {
+      console.log('Socket error:', err);
+    });
+  };
 
-  // Send data - ensures connection exists
-  emit(event, data) {
-    if (!this.socket) {
-      this.connect();
+  /* ================= RECONNECT ================= */
+
+  handleReconnection = (immediate = false) => {
+    const token = getAuthToken();
+
+    if (!token || this.isManualDisconnect || this.isConnecting) return;
+
+    this.clearReconnectTimer();
+    this.reconnectAttempts++;
+
+    const delay = immediate
+      ? 0
+      : Math.min(
+          this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1),
+          this.maxReconnectDelay,
+        );
+
+    console.log(`🔁 Reconnecting in ${delay}ms`);
+
+    this.reconnectTimer = setTimeout(() => {
+      this.initializeSocket();
+    }, delay);
+  };
+
+  clearReconnectTimer = () => {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
+  };
 
-    if (!this.socket?.connected) {
-      console.warn(`Emit skipped (not connected): ${event}`);
-      return;
-    }
+  /* ================= PUBLIC API ================= */
 
-    this.socket.emit(event, data);
-  }
+  emit(event, data = {}) {
+    const token = getAuthToken();
+    if (!token) return;
 
-  // Listen to events - stores callback to persist through socket recreations
-  on(event, callback) {
-    this.listeners.set(event, callback);
-
-    if (this.socket) {
-      this.socket.on(event, callback);
+    if (this.isConnected()) {
+      this.socket.emit(event, data);
+    } else if (!this.isConnecting) {
+      this.initializeSocket();
     }
   }
 
-  // Stop listening
-  off(event) {
-    this.listeners.delete(event);
-    this.socket?.off(event);
+  on(event, cb) {
+    this.socket?.on(event, cb);
   }
 
-  // Used for Logout/App Background
-  disconnect() {
+  off(event, cb) {
+    if (!this.socket) return;
+    cb ? this.socket.off(event, cb) : this.socket.off(event);
+  }
+
+  isConnected() {
+    return this.socket?.connected ?? false;
+  }
+
+  /* ================= LIFECYCLE ================= */
+
+  forceReconnect = () => {
+    const token = getAuthToken();
+    if (!token) return;
+
+    this.reconnectAttempts = 0;
+    this.isManualDisconnect = false;
+    this.clearReconnectTimer();
+    this.initializeSocket();
+  };
+
+  disconnect = () => {
+    this.isManualDisconnect = true;
+    this.clearReconnectTimer();
+
     if (this.socket) {
       this.socket.removeAllListeners();
       this.socket.disconnect();
       this.socket = null;
     }
-  }
+  };
 
-  _restoreListeners() {
-    if (!this.socket) return; // 🔑 FIX: socket may be null
-
-    this.listeners.forEach((callback, event) => {
-      this.socket.on(event, callback);
-    });
-  }
+  destroy = () => {
+    this.disconnect();
+  };
 }
 
-// Export as a Singleton
-const socketInstance = new WSService();
-Object.freeze(socketInstance);
-export default socketInstance;
+const socketServices = new WSService();
+export default socketServices;
