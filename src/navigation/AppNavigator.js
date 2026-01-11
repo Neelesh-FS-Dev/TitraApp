@@ -14,7 +14,7 @@ import BottomTabNavigator from './BottomTabNavigator';
 
 // Modal Screens (outside tabs)
 import AddContactScreen from '../screens/contacts/AddContactScreen';
-import ChatScreen from '../screens/chat/ChatScreen';
+import ChatScreen from '../screens/chatTwo/ChatScreen';
 import AudioCallScreen from '../screens/call/AudioCallScreen';
 import VideoCallScreen from '../screens/call/VideoCallScreen';
 import CallInitiateScreen from '../screens/call/CallInitiateScreen';

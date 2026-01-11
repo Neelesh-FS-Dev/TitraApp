@@ -1,53 +1,54 @@
 // src/components/ConnectionMonitor.js
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import WSService from '../api/websocket';
-import { useSocket } from '../context/SocketContext';
+import { Text, TouchableOpacity, StyleSheet } from 'react-native';
+import socketServices from '../services/socketService';
 
 const ConnectionMonitor = () => {
-  const { isConnected } = useSocket();
-  const [status, setStatus] = useState({});
+  const [isConnected, setIsConnected] = useState(socketServices.isConnected());
   const [visible, setVisible] = useState(true);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      const connectionStatus = WSService.getConnectionStatus();
-      setStatus(connectionStatus);
-    }, 2000);
+    const handleConnect = () => {
+      console.log('ConnectionMonitor: Connected');
+      setIsConnected(true);
+    };
 
-    return () => clearInterval(interval);
+    const handleDisconnect = () => {
+      console.log('ConnectionMonitor: Disconnected');
+      setIsConnected(false);
+    };
+
+    // Listen for connection events
+    socketServices.on('connect', handleConnect);
+    socketServices.on('disconnect', handleDisconnect);
+
+    // Check status every 3 seconds
+    const interval = setInterval(() => {
+      setIsConnected(socketServices.isConnected());
+    }, 3000);
+
+    return () => {
+      socketServices.off('connect', handleConnect);
+      socketServices.off('disconnect', handleDisconnect);
+      clearInterval(interval);
+    };
   }, []);
 
-  const reconnect = () => {
-    console.log('🔄 Manual reconnect triggered');
-    WSService.connect();
+  const handleReconnect = () => {
+    console.log('Manual reconnect requested');
+    socketServices.forceReconnect();
   };
 
-  if (!visible) return null;
+  if (!visible || isConnected) return null;
 
   return (
     <TouchableOpacity
-      style={[
-        styles.container,
-        { backgroundColor: isConnected ? '#4CAF50' : '#F44336' },
-      ]}
-      onPress={reconnect}
+      style={styles.container}
+      onPress={handleReconnect}
       onLongPress={() => setVisible(false)}
     >
-      <Text style={styles.text}>
-        {isConnected ? '✅ Connected' : '❌ Disconnected'}
-      </Text>
-      {status.socketId && (
-        <Text style={styles.smallText}>ID: {status.socketId}</Text>
-      )}
-      {status.transport && (
-        <Text style={styles.smallText}>Via: {status.transport}</Text>
-      )}
-      {!isConnected && (
-        <Text style={styles.reconnectText}>
-          Tap to reconnect • Long press to hide
-        </Text>
-      )}
+      <Text style={styles.text}>📡 Connection lost - Tap to reconnect</Text>
+      <Text style={styles.subText}>Long press to hide</Text>
     </TouchableOpacity>
   );
 };
@@ -55,29 +56,31 @@ const ConnectionMonitor = () => {
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    top: 50,
-    left: 10,
-    right: 10,
-    padding: 10,
-    borderRadius: 5,
-    zIndex: 1000,
+    top: 40,
+    left: 20,
+    right: 20,
+    backgroundColor: '#FF3B30',
+    padding: 12,
+    borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 9999,
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
   },
   text: {
     color: 'white',
     fontSize: 14,
-    fontWeight: 'bold',
-    marginBottom: 2,
+    fontWeight: '600',
+    textAlign: 'center',
   },
-  smallText: {
-    color: 'white',
-    fontSize: 10,
-    opacity: 0.8,
-  },
-  reconnectText: {
-    color: 'white',
-    fontSize: 10,
-    marginTop: 4,
+  subText: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 11,
+    marginTop: 2,
     fontStyle: 'italic',
   },
 });

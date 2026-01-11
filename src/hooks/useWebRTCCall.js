@@ -7,8 +7,8 @@ import {
   RTCIceCandidate,
   MediaStream,
 } from 'react-native-webrtc';
-import { useSocket } from '../context/SocketContext';
-import { useCall } from '../context/CallContext';
+import socketServices from '../services/socketService';
+import { useCall } from '../context/CallContext'; // Keep if you still use CallContext
 import { WEBRTC_CONFIG } from '../config/constants';
 import AudioService from '../services/audioService';
 
@@ -22,8 +22,140 @@ const useWebRTCCall = () => {
   const [isFrontCamera, setIsFrontCamera] = useState(true);
 
   const peerConnection = useRef(null);
-  const { sendCallOffer, sendCallAnswer, sendIceCandidate } = useSocket();
-  const { activeCall, updateActiveCall, endCall } = useCall();
+  const { activeCall, updateActiveCall, endCall: contextEndCall } = useCall(); // ✅ RENAMED: contextEndCall
+
+  // ✅ ADDED: Socket event handlers
+  const [socketConnected, setSocketConnected] = useState(false);
+
+  // Socket event emitters
+  const sendCallOffer = useCallback((remoteUserId, offer, callType = 'audio') => {
+    const data = {
+      to: remoteUserId,
+      offer,
+      callType,
+      timestamp: Date.now()
+    };
+    
+    const success = socketServices.emit('call:offer', data);
+    
+    if (!success) {
+      console.warn('Failed to send call offer, socket not connected');
+    }
+    
+    return success;
+  }, []);
+
+  const sendCallAnswer = useCallback((remoteUserId, answer) => {
+    const data = {
+      to: remoteUserId,
+      answer,
+      timestamp: Date.now()
+    };
+    
+    const success = socketServices.emit('call:answer', data);
+    
+    if (!success) {
+      console.warn('Failed to send call answer, socket not connected');
+    }
+    
+    return success;
+  }, []);
+
+  const sendIceCandidate = useCallback((remoteUserId, candidate) => {
+    const data = {
+      to: remoteUserId,
+      candidate,
+      timestamp: Date.now()
+    };
+    
+    const success = socketServices.emit('call:ice-candidate', data);
+    
+    if (!success) {
+      console.warn('Failed to send ICE candidate, socket not connected');
+    }
+    
+    return success;
+  }, []);
+
+  // ✅ ADDED: Setup socket listeners
+  useEffect(() => {
+    // Listen for incoming call events
+    const handleIncomingCall = (data) => {
+      console.log('Incoming call received:', data);
+      // Handle this in your component with a callback or Redux
+    };
+
+    const handleCallAnswer = (data) => {
+      console.log('Call answer received:', data);
+      if (data.answer && peerConnection.current) {
+        handleRemoteAnswer(data.answer);
+      }
+    };
+
+    const handleCallIceCandidate = (data) => {
+      console.log('Remote ICE candidate received:', data);
+      if (data.candidate) {
+        addIceCandidate(data.candidate);
+      }
+    };
+
+    const handleCallEnd = (data) => {
+      console.log('Call ended by remote:', data);
+      cleanupCall();
+      
+      // Call context end call if available
+      if (contextEndCall) {
+        contextEndCall();
+      }
+    };
+
+    const handleSocketConnect = () => {
+      console.log('Socket connected for WebRTC');
+      setSocketConnected(true);
+    };
+
+    const handleSocketDisconnect = () => {
+      console.log('Socket disconnected for WebRTC');
+      setSocketConnected(false);
+      
+      // If in a call when socket disconnects
+      if (callState === 'connected' || callState === 'ringing') {
+        console.log('Call interrupted due to socket disconnect');
+        cleanupCall();
+        
+        if (contextEndCall) {
+          contextEndCall();
+        }
+      }
+    };
+
+    // Register socket listeners
+    socketServices.on('call:offer', handleIncomingCall);
+    socketServices.on('call:answer', handleCallAnswer);
+    socketServices.on('call:ice-candidate', handleCallIceCandidate);
+    socketServices.on('call:end', handleCallEnd);
+    socketServices.on('connect', handleSocketConnect);
+    socketServices.on('disconnect', handleSocketDisconnect);
+
+    // Ensure socket is connected
+    if (!socketServices.isConnected()) {
+      socketServices.connect().catch(err => {
+        console.warn('Failed to connect socket for WebRTC:', err);
+      });
+    } else {
+      setSocketConnected(true);
+    }
+
+    // Cleanup
+    return () => {
+      socketServices.off('call:offer', handleIncomingCall);
+      socketServices.off('call:answer', handleCallAnswer);
+      socketServices.off('call:ice-candidate', handleCallIceCandidate);
+      socketServices.off('call:end', handleCallEnd);
+      socketServices.off('connect', handleSocketConnect);
+      socketServices.off('disconnect', handleSocketDisconnect);
+    };
+  }, [callState, contextEndCall]); // ✅ ADDED: contextEndCall to dependencies
 
   const createPeerConnection = useCallback(() => {
     const pc = new RTCPeerConnection(WEBRTC_CONFIG);
@@ -61,14 +193,18 @@ const useWebRTCCall = () => {
       switch (pc.connectionState) {
         case 'connected':
           setCallState('connected');
-          updateActiveCall({ status: 'connected' });
+          if (updateActiveCall) {
+            updateActiveCall({ status: 'connected' });
+          }
           AudioService.stopRingtone();
           break;
         case 'disconnected':
         case 'failed':
         case 'closed':
           console.log('Call disconnected, ending call');
-          endCall();
+          if (contextEndCall) {
+            contextEndCall();
+          }
           break;
       }
     };
@@ -85,7 +221,7 @@ const useWebRTCCall = () => {
 
     peerConnection.current = pc;
     return pc;
-  }, [localStream, activeCall, sendIceCandidate, updateActiveCall, endCall]);
+  }, [localStream, activeCall, sendIceCandidate, updateActiveCall, contextEndCall]);
 
   const setupLocalMedia = useCallback(
     async (isVideo = true) => {
@@ -128,6 +264,17 @@ const useWebRTCCall = () => {
   const startCall = useCallback(
     async (remoteUserId, callType = 'audio') => {
       try {
+        // Check socket connection first
+        if (!socketServices.isConnected() && !socketConnected) {
+          console.warn('Socket not connected, attempting to connect...');
+          try {
+            await socketServices.connect();
+          } catch (err) {
+            console.error('Failed to connect socket for call:', err);
+            throw new Error('Cannot establish connection');
+          }
+        }
+
         setCallState('connecting');
 
         // Setup audio mode
@@ -148,23 +295,33 @@ const useWebRTCCall = () => {
         await pc.setLocalDescription(offer);
 
         // Send offer via WebSocket
-        sendCallOffer(remoteUserId, offer, callType);
+        const sent = sendCallOffer(remoteUserId, offer, callType);
+        
+        if (!sent) {
+          console.warn('Call offer queued, will be sent when socket reconnects');
+        }
 
         setCallState('ringing');
 
-        return { success: true, pc, offer };
+        return { success: true, pc, offer, callId: `${remoteUserId}_${Date.now()}` };
       } catch (error) {
         console.error('Failed to start call:', error);
         setCallState('idle');
+        cleanupCall();
         throw error;
       }
     },
-    [setupLocalMedia, createPeerConnection, sendCallOffer],
+    [setupLocalMedia, createPeerConnection, sendCallOffer, socketConnected],
   );
 
   const acceptCall = useCallback(
     async (offer, remoteUserId, callType = 'audio') => {
       try {
+        // Check socket connection
+        if (!socketServices.isConnected() && !socketConnected) {
+          console.warn('Socket not connected for accepting call');
+        }
+
         setCallState('connecting');
 
         // Setup audio mode
@@ -184,27 +341,39 @@ const useWebRTCCall = () => {
         await pc.setLocalDescription(answer);
 
         // Send answer via WebSocket
-        sendCallAnswer(remoteUserId, answer);
+        const sent = sendCallAnswer(remoteUserId, answer);
+        
+        if (!sent) {
+          console.warn('Call answer queued, will be sent when socket reconnects');
+        }
 
         setCallState('connected');
 
-        return { success: true, answer, pc };
+        return { success: true, answer, pc, callId: `${remoteUserId}_${Date.now()}` };
       } catch (error) {
         console.error('Failed to accept call:', error);
         setCallState('idle');
+        cleanupCall();
         throw error;
       }
     },
-    [setupLocalMedia, createPeerConnection, sendCallAnswer],
+    [setupLocalMedia, createPeerConnection, sendCallAnswer, socketConnected],
   );
 
   const handleRemoteAnswer = useCallback(async answer => {
     if (peerConnection.current) {
-      await peerConnection.current.setRemoteDescription(
-        new RTCSessionDescription(answer),
-      );
-      setCallState('connected');
-      AudioService.stopRingtone();
+      try {
+        await peerConnection.current.setRemoteDescription(
+          new RTCSessionDescription(answer),
+        );
+        setCallState('connected');
+        AudioService.stopRingtone();
+        console.log('Remote answer handled successfully');
+      } catch (error) {
+        console.error('Failed to handle remote answer:', error);
+      }
+    } else {
+      console.warn('No peer connection when receiving remote answer');
     }
   }, []);
 
@@ -220,6 +389,26 @@ const useWebRTCCall = () => {
       }
     }
   }, []);
+
+  // ✅ RENAMED: endCall -> endCallAndNotify
+  const endCallAndNotify = useCallback((remoteUserId = null, reason = 'user-ended') => {
+    if (remoteUserId) {
+      socketServices.emit('call:end', {
+        to: remoteUserId,
+        reason,
+        timestamp: Date.now()
+      });
+    }
+    
+    cleanupCall();
+    
+    // Also call context end call if available
+    if (contextEndCall) {
+      contextEndCall();
+    }
+    
+    return true;
+  }, [contextEndCall]);
 
   const toggleMute = useCallback(() => {
     if (localStream) {
@@ -314,7 +503,7 @@ const useWebRTCCall = () => {
     }
 
     setRemoteStream(null);
-    setCallState('ended');
+    setCallState('idle');
     setIsMuted(false);
     setIsSpeakerOn(false);
 
@@ -336,10 +525,12 @@ const useWebRTCCall = () => {
     isSpeakerOn,
     isVideoOn,
     isFrontCamera,
+    socketConnected,
 
     // Methods
     startCall,
     acceptCall,
+    endCallAndNotify, // ✅ RENAMED: Use this to end call and notify remote
     handleRemoteAnswer,
     addIceCandidate,
     toggleMute,
@@ -348,6 +539,14 @@ const useWebRTCCall = () => {
     switchCamera,
     cleanupCall,
     setupLocalMedia,
+    
+    // Socket utility methods
+    checkSocketConnection: () => socketServices.isConnected(),
+    reconnectSocket: () => socketServices.connect(),
+    getSocketStatus: () => socketServices.getStatus(),
+    
+    // For backward compatibility with components expecting endCall
+    endCall: endCallAndNotify, // ✅ ADDED: Alias for backward compatibility
   };
 };
 

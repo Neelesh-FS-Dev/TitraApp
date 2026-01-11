@@ -114,7 +114,7 @@ export const CallProvider = ({ children }) => {
       },
     };
 
-    Object.entries(events).forEach(([ev, fn]) => WSService.on(ev, fn));
+    // Object.entries(events).forEach(([ev, fn]) => WSService.on(ev, fn));
     return () => Object.keys(events).forEach(ev => WSService.off(ev));
   }, [handleCallOffer, handleCallAnswer, handleIceCandidate, cleanupCallState]);
 

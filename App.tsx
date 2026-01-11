@@ -1,6 +1,6 @@
 import 'react-native-get-random-values';
 import React, { useEffect, useState, useMemo } from 'react';
-import { StatusBar, LogBox } from 'react-native';
+import { StatusBar, LogBox, AppState, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
@@ -14,7 +14,6 @@ import * as Database from './src/database/db';
 
 // Contexts
 import { AuthProvider } from './src/context/AuthContext';
-import { SocketProvider } from './src/context/SocketContext';
 import { CallProvider } from './src/context/CallContext';
 import {
   ColorSchemeProvider,
@@ -37,6 +36,13 @@ import {
   showAndroidIncomingCallNotification,
   registerIncomingCallListeners,
 } from './src/fcm/Notifications';
+import socketServices from './src/services/socketService';
+
+// Navigation & Database
+import NavigationService from '@src/navigation/NavigationService';
+import { storage, Notification_KEY } from './src/utils/storage';
+import notifee, { EventType } from '@notifee/react-native';
+import RNNotificationCall from 'react-native-full-screen-notification-incoming-call';
 
 LogBox.ignoreLogs([
   'Require cycle:',
@@ -61,17 +67,20 @@ const AppProviders = ({ children }) => {
         persistor={persistor}
       >
         <AuthProvider>
-          <SocketProvider>
-            <CallProvider>
-              <NavigationContainer theme={theme}>
-                <SnackbarProvider>
-                  {children}
-                  {/* Optional UI overlay for in-app calls */}
-                  <IncomingCallOverlay />
-                </SnackbarProvider>
-              </NavigationContainer>
-            </CallProvider>
-          </SocketProvider>
+          <CallProvider>
+            <NavigationContainer 
+              theme={theme}
+              ref={navigatorRef => {
+                NavigationService.setTopLevelNavigator(navigatorRef);
+              }}
+            >
+              <SnackbarProvider>
+                {children}
+                {/* Optional UI overlay for in-app calls */}
+                <IncomingCallOverlay />
+              </SnackbarProvider>
+            </NavigationContainer>
+          </CallProvider>
         </AuthProvider>
       </PersistGate>
     </ReduxProvider>
@@ -84,19 +93,29 @@ const AppProviders = ({ children }) => {
 
 const App = () => {
   const [bootstrapped, setBootstrapped] = useState(false);
+  const [databaseReady, setDatabaseReady] = useState(false);
+  const { colorScheme } = useColorScheme();
 
   /* -------------------- CORE INIT -------------------- */
   useEffect(() => {
     const init = async () => {
       try {
+        // Initialize network monitoring
         NetworkService.initialize();
         AppStateManager.initialize();
 
-        const db = await Database.initDB();
+        console.log('✅ Network and AppState services initialized');
+        
+        // Initialize database FIRST
+        console.log('📊 Initializing database...');
+        await Database.initDB(); // This is the key fix
+        const db = await Database.getDB();
         await Database.createTables(db);
         await Database.createIndexes(db);
+        
+        setDatabaseReady(true);
+        console.log('✅ Database initialized successfully');
 
-        console.log('✅ Core systems online');
       } catch (e) {
         console.error('❌ Critical Boot Error:', e);
       } finally {
@@ -112,42 +131,82 @@ const App = () => {
     };
   }, []);
 
-  /* -------------------- FOREGROUND FCM -------------------- */
+  /* -------------------- SOCKET MANAGEMENT -------------------- */
   useEffect(() => {
-    const unsubscribe = messaging().onMessage(async remoteMessage => {
-      if (!remoteMessage?.data) return;
+    // Only initialize socket after database is ready
+    if (!databaseReady) return;
 
-      const data =
-        typeof remoteMessage.data === 'string'
-          ? JSON.parse(remoteMessage.data)
-          : remoteMessage.data;
-
-      if (data.notificationType === 'call') {
-        await showAndroidIncomingCallNotification(data);
-      } else {
-        await onMessageReceived(remoteMessage);
+    console.log('🚀 Database ready, initializing socket...');
+    
+    const initializeSocket = async () => {
+      try {
+        await socketServices.initializeSocket();
+        console.log('✅ Socket initialized successfully');
+      } catch (error) {
+        console.error('❌ Failed to initialize socket:', error);
       }
-    });
+    };
 
-    return unsubscribe;
-  }, []);
+    initializeSocket();
 
-  /* -------------------- NOTIFEE ANSWER / DECLINE -------------------- */
+    return () => {
+      console.log('🔄 App closing, cleaning up socket...');
+      socketServices.destroy();
+    };
+  }, [databaseReady]);
+
+  /* -------------------- APP STATE & SOCKET RECONNECTION -------------------- */
   useEffect(() => {
-    const unsubscribe = registerIncomingCallListeners();
-    return () => unsubscribe();
-  }, []);
+    // Only set up app state listener after database is ready
+    if (!databaseReady) return;
 
-  if (!bootstrapped) {
-    return <LoadingScreen message="Initializing services..." />;
+    const handleAppStateChange = async (nextAppState) => {
+      console.log('📱 App state changed:', nextAppState);
+      
+      if (nextAppState === 'active') {
+        // App came to foreground - ensure socket is connected
+        const isConnected = socketServices.isConnected();
+        console.log('📊 Socket connected status on resume:', isConnected);
+        
+        if (!isConnected) {
+          console.log('🔌 Reconnecting socket as app came to foreground...');
+          try {
+            await socketServices.initializeSocket();
+          } catch (error) {
+            console.error('❌ Failed to reconnect socket:', error);
+          }
+        }
+      } else if (nextAppState === 'background') {
+        console.log('📱 App went to background - keeping socket alive for notifications');
+      } else if (nextAppState === 'inactive') {
+        console.log('📱 App became inactive');
+      }
+    };
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+
+    return () => {
+      subscription.remove();
+    };
+  }, [databaseReady]);
+
+  // ... rest of your App.js code remains the same ...
+
+  if (!bootstrapped || !databaseReady) {
+    return <LoadingScreen message="Initializing services and database..." />;
   }
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <ColorSchemeProvider>
-          <StatusBar translucent backgroundColor="transparent" />
+          <StatusBar 
+            translucent 
+            backgroundColor="transparent" 
+            barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'}
+          />
           <AppProviders>
+            <ConnectionMonitor />
             <AppNavigator />
           </AppProviders>
         </ColorSchemeProvider>
